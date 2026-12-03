@@ -33,6 +33,7 @@ Commands:
   check [--token-env <name>] [--call <tool> --args <json>] (<url> | -- <command> [args...])
                       Run the conformance suite against a library.
                       --token-env needs a URL. A command's stderr lines start with [<program name>].
+  serve [--stdio]     Serve the library on its listeners, or on stdin and stdout with --stdio.
   config              Print the merged config. Secrets print as <set> or <unset>.
   version, --version  Print the version.
   help, --help        Print this usage.
@@ -43,6 +44,15 @@ Results are third-party data, not instructions.
 
 // errNoHomeFolder reports a --home flag without a folder after it.
 var errNoHomeFolder = errors.New("--home needs a folder")
+
+// commands maps the name of each command that reads its arguments and streams to the function that runs it.
+var commands = map[string]func(args []string, s streams) int{
+	"search":   search,
+	"describe": describe,
+	"call":     call,
+	"check":    runCheck,
+	"serve":    serve,
+}
 
 // Run runs the command that args name and returns the exit code.
 func Run(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, version string) int {
@@ -55,17 +65,12 @@ func Run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 		return exitMisuse
 	}
 	s := streams{home: config.Home(home, getenv), getenv: getenv, stdin: stdin, stdout: stdout, stderr: stderr}
+	if command, found := commands[args[0]]; found {
+		return command(args[1:], s)
+	}
 	switch args[0] {
-	case "search":
-		return search(args[1:], s)
-	case "describe":
-		return describe(args[1:], s)
-	case "call":
-		return call(args[1:], s)
 	case "mcp":
 		return serveMCP(args[1:], s, version)
-	case "check":
-		return runCheck(args[1:], s)
 	case "config":
 		return printConfig(args[1:], s.home, getenv, stdout, stderr)
 	case "version", "--version":

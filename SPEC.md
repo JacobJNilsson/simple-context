@@ -436,6 +436,7 @@ The global flag `--home <dir>`, or `--home=<dir>`, comes before the command. It 
 | `sctx call [--json] <path> [<args json> \| -]` | Call a tool. `-` reads the args from stdin. No args means `{}`. Args that are not valid JSON are misuse. |
 | `sctx mcp` | Serve search, describe and call as MCP tools on stdin and stdout, as the [MCP server section](#mcp-server) states. It takes no arguments. It exits 0 when stdin ends. |
 | `sctx check [--token-env <name>] [--call <tool> --args <json>] (<url> \| -- <command> [args...])` | Run the conformance suite against a library, as the [sctx check section](#sctx-check) states. |
+| `sctx serve [--stdio]` | Serve the library of the config on its listeners, as the [Serve section](#serve) states. With `--stdio`, serve it on stdin and stdout by the stdio server rules instead, and exit 0 when stdin ends. It takes no other arguments. |
 | `sctx config` | Print the merged config on stdout, as the [sctx config section](#sctx-config) states. It takes no arguments. A config that does not load prints `sctx: <error>` on stderr and exits 1. |
 | `sctx version`, `sctx --version` | Print the version on stdout. A plain build prints `dev`. A release build prints its release version. |
 | `sctx help`, `sctx --help` | Print the usage on stdout. |
@@ -607,3 +608,28 @@ sctx opens the library that the config of its home describes. The library is a r
 - Opening starts no child. A stdio mount starts at its first request, as the stdio client rules state.
 - A mount's `timeout` caps the `timeout_ms` of each request that the mount gets. A request with a longer or a default timeout gets the mount's `timeout`.
 - Closing the library closes each stdio client, so each child stops.
+
+## Serve
+
+`sctx serve` opens the library and serves it at the path `/sctx` on each listener that `listen` names. Every other path answers 404. It serves until it gets an interrupt or a terminate signal, then lets open requests finish for up to 5 s and exits 0.
+
+The listener rule decides which listener asks for a token:
+
+- The Unix listener at `listen.unix` asks for no token. sctx sets the socket's mode to 0600, so only the user can connect.
+- An `http` listener at `listen.http` on a loopback address asks for no token. A loopback address has the host `localhost`, an address in `127.0.0.0/8`, or `::1`.
+- An `http` listener on any other address asks for a bearer token that matches one of `listen.client_tokens`. An address without a host, such as `:7410`, listens on every address, so it asks for a token.
+- With `listen.tls_cert` and `listen.tls_key` set, the `http` listener serves HTTPS. The Unix listener never uses TLS.
+
+`sctx serve` refuses to start, prints `sctx: <key>: <reason>` on stderr and exits 1 in these cases:
+
+- `listen` names no listener. The key is `listen`.
+- A client token does not resolve. The key is `listen.client_tokens`.
+- An `http` listener on a non-loopback address has no client token. The key is `listen.client_tokens`.
+- A listener cannot open its address. The key is `listen.unix` or `listen.http`.
+
+`sctx serve` prints these warnings on stderr and starts:
+
+- `sctx: listen.client_tokens is unused, because no listener asks for a token.` when client tokens are set and no listener asks for a token.
+- `sctx: listen.http <address> has no TLS, so client tokens cross the network in clear text.` when an `http` listener asks for a token and `listen.tls_cert` is not set.
+
+Every holder of a valid client token reaches the whole subtree of the library.

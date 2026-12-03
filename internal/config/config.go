@@ -271,7 +271,7 @@ func checkURL(raw string, hasToken bool) error {
 		if u.Hostname() == "" {
 			return errURLHost
 		}
-		if u.Scheme == "http" && hasToken && !isLoopback(u.Hostname()) {
+		if u.Scheme == "http" && hasToken && !IsLoopback(u.Hostname()) {
 			return errTokenOverHTTP
 		}
 	default:
@@ -288,8 +288,8 @@ func urlErrorKey(mount toml.Key, err error) toml.Key {
 	return child(mount, "url")
 }
 
-// isLoopback reports whether host is localhost or an address in 127.0.0.0/8 or ::1.
-func isLoopback(host string) bool {
+// IsLoopback reports whether host is localhost or an address in 127.0.0.0/8 or ::1.
+func IsLoopback(host string) bool {
 	if host == "localhost" {
 		return true
 	}
