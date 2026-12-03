@@ -21,6 +21,7 @@ type rawTable map[string]any
 type sources map[string]string
 
 // fileConfig is the shape of one config file and of the merged layers.
+// A string field that holds a secret reference stays a string here, so that the check can name its key.
 type fileConfig struct {
 	Name        string               `toml:"name"`
 	Description string               `toml:"description"`
@@ -29,16 +30,20 @@ type fileConfig struct {
 }
 
 type fileListen struct {
-	HTTP    string `toml:"http"`
-	Unix    string `toml:"unix"`
-	TLSCert string `toml:"tls_cert"`
-	TLSKey  string `toml:"tls_key"`
+	HTTP         string   `toml:"http"`
+	Unix         string   `toml:"unix"`
+	ClientTokens []string `toml:"client_tokens"`
+	TLSCert      string   `toml:"tls_cert"`
+	TLSKey       string   `toml:"tls_key"`
 }
 
 type fileMount struct {
-	URL     string   `toml:"url"`
-	Command []string `toml:"command"`
-	Dir     string   `toml:"dir"`
+	URL     string            `toml:"url"`
+	Command []string          `toml:"command"`
+	Dir     string            `toml:"dir"`
+	Env     map[string]string `toml:"env"`
+	Token   string            `toml:"token"`
+	Timeout string            `toml:"timeout"`
 	// Enabled is nil when no layer sets enabled, and the mount is then on.
 	Enabled *bool `toml:"enabled"`
 }
