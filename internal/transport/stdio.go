@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"sync"
@@ -19,17 +20,24 @@ import (
 // closeWait is how long Close lets a child finish its open replies after its stdin closes, before Close kills it.
 const closeWait = 2 * time.Second
 
+// restartWait is how long after a crash the client refuses to start the child again, so a child that crashes at start does not run in a tight loop.
+const restartWait = 5 * time.Second
+
+// libraryVariables are the variables of the library that every child gets, so it can find programs, its home, its locale and a temporary folder.
+var libraryVariables = []string{"PATH", "HOME", "LANG", "TMPDIR"}
+
 // StdioMount describes a local program that serves the protocol on its stdin and stdout.
 type StdioMount struct {
 	// Command is the program and its arguments.
 	Command []string
 	// Dir is the child's working folder, and empty means the folder of the library process.
 	Dir string
-	// Env is the child's whole environment as KEY=value entries, and the child inherits no other variable.
+	// Env holds the mount's own variables as KEY=value entries.
+	// The child gets them with the library's PATH, HOME, LANG and TMPDIR, and inherits no other variable.
 	Env []string
-	// Stderr receives the child's stderr, and nil discards it.
+	// Stderr receives the child's stderr with each line prefixed by "[<Name>] ", and nil discards it.
 	Stderr io.Writer
-	// Name is the mount name that error messages use.
+	// Name is the mount name that error messages and the stderr prefix use.
 	Name string
 }
 
@@ -39,10 +47,12 @@ type StdioClient struct {
 	// life ends when Close gives up waiting for the child. Its end kills the child and refuses a new start.
 	life     context.Context
 	stopLife context.CancelFunc
-	// mu guards child and lastID, and the pending map of the child.
+	// mu guards child, crashedAt and lastID, and the pending map of the child.
 	mu sync.Mutex
 	// child is the running child, and nil before the first request and after the child exits.
 	child *stdioChild
+	// crashedAt is when the last child exited, and zero when no child has exited.
+	crashedAt time.Time
 	// lastID counts the requests sent to any child, so each open request has its own wire id.
 	lastID uint64
 }
@@ -68,7 +78,8 @@ func NewStdioClient(m StdioMount) *StdioClient {
 }
 
 // Handle sends req to the child, starting the child when it is not running, and returns the child's reply.
-// The reply is kind unavailable when the child cannot start or exits first, and kind timeout when req's timeout passes first.
+// The reply is kind unavailable when the child cannot start, exits first or exited less than 5 s ago.
+// It is kind too_large when the child writes a line over 8 MiB, and kind timeout when req's timeout passes first.
 func (c *StdioClient) Handle(ctx context.Context, req protocol.Request) protocol.Reply {
 	ctx, cancel := context.WithTimeout(ctx, protocol.Timeout(req))
 	defer cancel()
@@ -123,6 +134,9 @@ func (c *StdioClient) register() (*stdioChild, string, chan protocol.Reply, erro
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.child == nil {
+		if time.Since(c.crashedAt) < restartWait {
+			return nil, "", nil, errors.New("restarting")
+		}
 		child, err := c.start()
 		if err != nil {
 			return nil, "", nil, err
@@ -150,9 +164,10 @@ func (c *StdioClient) start() (*stdioChild, error) {
 	}
 	cmd := exec.CommandContext(c.life, c.mount.Command[0], c.mount.Command[1:]...)
 	cmd.Dir = c.mount.Dir
-	// A nil Env makes os/exec pass the library's whole environment, so an empty mount env becomes an empty list.
-	cmd.Env = append([]string{}, c.mount.Env...)
-	cmd.Stderr = c.mount.Stderr
+	cmd.Env = childEnv(c.mount.Env)
+	if c.mount.Stderr != nil {
+		cmd.Stderr = &linePrefixer{w: c.mount.Stderr, prefix: []byte("[" + c.mount.Name + "] ")}
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -169,8 +184,51 @@ func (c *StdioClient) start() (*stdioChild, error) {
 	return child, nil
 }
 
+// childEnv returns the environment of a child: the library's PATH, HOME, LANG and TMPDIR when they are set, then the mount's entries.
+// The result is never nil, because a nil Env makes os/exec pass the library's whole environment.
+func childEnv(mountEnv []string) []string {
+	env := []string{}
+	for _, name := range libraryVariables {
+		if value, found := os.LookupEnv(name); found {
+			env = append(env, name+"="+value)
+		}
+	}
+	return append(env, mountEnv...)
+}
+
+// linePrefixer writes the prefix before each line that it passes on to w.
+// os/exec calls Write from one goroutine, so linePrefixer needs no lock.
+type linePrefixer struct {
+	w      io.Writer
+	prefix []byte
+	// midLine is true when the last write ended without a line end.
+	midLine bool
+}
+
+func (p *linePrefixer) Write(b []byte) (int, error) {
+	var out []byte
+	for rest := b; len(rest) > 0; {
+		if !p.midLine {
+			out = append(out, p.prefix...)
+		}
+		end := bytes.IndexByte(rest, '\n')
+		if end < 0 {
+			out = append(out, rest...)
+			p.midLine = true
+			break
+		}
+		out = append(out, rest[:end+1]...)
+		rest = rest[end+1:]
+		p.midLine = false
+	}
+	if _, err := p.w.Write(out); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
 // readReplies hands each reply line of child to the request with its wire id, until the child's stdout ends or holds a line over 8 MiB.
-// Then it fails every pending request with kind unavailable, so no caller waits for a child that is gone.
+// Then it fails every pending request, with kind too_large after a long line and kind unavailable otherwise, so no caller waits for a child that is gone.
 func (c *StdioClient) readReplies(child *stdioChild, stdout io.Reader) {
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(nil, protocol.MaxReplyBytes+1)
@@ -186,11 +244,16 @@ func (c *StdioClient) readReplies(child *stdioChild, stdout io.Reader) {
 		}
 		c.mu.Unlock()
 	}
+	kind, cause := protocol.KindUnavailable, errors.New("the child exited")
+	if errors.Is(scanner.Err(), bufio.ErrTooLong) {
+		kind, cause = protocol.KindTooLarge, fmt.Errorf("the child wrote a reply line over %d bytes", protocol.MaxReplyBytes)
+	}
 	_ = child.cmd.Process.Kill()
 	child.waitErr = child.cmd.Wait()
 	c.mu.Lock()
+	c.crashedAt = time.Now()
 	for wireID, replies := range child.pending {
-		replies <- protocol.Failure(protocol.Request{ID: wireID}, c.failure(protocol.KindUnavailable, errors.New("the child exited")))
+		replies <- protocol.Failure(protocol.Request{ID: wireID}, c.failure(kind, cause))
 		delete(child.pending, wireID)
 	}
 	if c.child == child {
