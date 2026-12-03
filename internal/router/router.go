@@ -62,7 +62,8 @@ func (r *Router) Handle(ctx context.Context, req protocol.Request) protocol.Repl
 	case protocol.OpCall:
 		return r.call(ctx, req)
 	default:
-		return protocol.Failure(req, &protocol.Error{Kind: protocol.KindBadRequest, Message: fmt.Sprintf("op %q is not supported yet", req.Op)})
+		// protocol.CheckRequest accepts only the three ops, so the rest is search.
+		return r.search(ctx, req)
 	}
 }
 
