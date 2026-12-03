@@ -16,6 +16,12 @@ import (
 // It is the gap after the child names of a library describe and after the hit ids of a search.
 const columnPadding = 4
 
+// SearchSummaryRunes is the most summary runes that one hit line of search prints, so each hit stays one short line.
+const SearchSummaryRunes = 120
+
+// CallOutputBytes is the most content bytes that the text form of a call prints, so one large result cannot flood an agent's context.
+const CallOutputBytes = 64 << 10
+
 // Search writes r as text: one line per hit, one "Not searched" line per branch error, and a notice when r is truncated.
 // A hit line holds the id, padded to one column, then the title and the summary cut at summaryRunes.
 func Search(w io.Writer, r protocol.SearchResult, summaryRunes int) {

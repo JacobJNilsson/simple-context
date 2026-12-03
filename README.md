@@ -8,7 +8,7 @@ Adapters live in a separate repo (to come). An adapter is a leaf library that wr
 
 ## Status
 
-sctx is at an early stage. It can search, describe and call the tools of stdio mounts, and print the merged config. [SPEC.md](SPEC.md) states the scope and the decisions that the first version follows.
+sctx is at an early stage. It can search, describe and call the tools of stdio mounts, serve them to an agent over MCP, and print the merged config. [SPEC.md](SPEC.md) states the scope and the decisions that the first version follows.
 
 ## Build
 
@@ -28,6 +28,23 @@ sctx call hello/echo '{"text":"hi"}'
 ```
 
 sctx starts the adapter at the first request and stops it when the command exits. The adapter runs in the folder of the config file, so the example gives `command` an absolute path. `sctx search` lists the matching tools of every mount with their full paths. `sctx describe` lists the mounts of the root. `sctx call` prints the source, the license, the fetch time and the libraries that the result passed through, then the content. Add `--json` to get the result as one line of JSON. [docs/configuration.md](docs/configuration.md) shows every config key.
+
+## Use sctx from an agent over MCP
+
+`sctx mcp` serves three MCP tools on stdin and stdout: `search`, `describe` and `call`. An agent reaches every tool of the root library through these three. Add sctx to the agent's MCP config as a stdio server. Most agents read a JSON config in this form:
+
+```json
+{
+  "mcpServers": {
+    "sctx": {
+      "command": "sctx",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+To use a home other than `~/.sctx`, add `"env": {"SCTX_HOME": "/path/to/home"}` to the entry. The agent first searches for a tool, then describes it to get its input schema, then calls it. Each tool returns the same text as the matching CLI command.
 
 ## License
 

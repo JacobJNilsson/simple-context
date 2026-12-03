@@ -29,6 +29,7 @@ Commands:
                       Describe a tool or a library. No path describes the root.
   call [--json] <path> [<args json> | -]
                       Call a tool. "-" reads the args from stdin. No args means {}.
+  mcp                 Serve search, describe and call as MCP tools on stdin and stdout.
   check [--token-env <name>] [--call <tool> --args <json>] (<url> | -- <command> [args...])
                       Run the conformance suite against a library.
                       --token-env needs a URL. A command's stderr lines start with [<program name>].
@@ -61,6 +62,8 @@ func Run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 		return describe(args[1:], s)
 	case "call":
 		return call(args[1:], s)
+	case "mcp":
+		return serveMCP(args[1:], s, version)
 	case "check":
 		return runCheck(args[1:], s)
 	case "config":
