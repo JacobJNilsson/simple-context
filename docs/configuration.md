@@ -94,7 +94,14 @@ unix = "~/.sctx/sctx.sock"
 sctx serve
 ```
 
-The socket has mode 0600, so only your user can connect.
+Then point the CLI at it from another shell:
+
+```sh
+export SCTX_URL=unix:///home/you/.sctx/sctx.sock
+sctx search barcode
+```
+
+With `SCTX_URL` set, `search`, `describe`, `call` and `mcp` send their requests to that library and do not read the config. Set `SCTX_TOKEN` when the library asks for a token. The socket has mode 0600, so only your user can connect.
 
 Each listener asks for a token by these rules:
 

@@ -445,7 +445,12 @@ With no command, or with an unknown command, sctx prints the usage on stderr and
 
 ### Root library
 
-`search`, `describe`, `call` and `mcp` send their requests to the root library. The root is the library that the config of the home describes, opened in the sctx process as the [Library section](#library) states. Its stdio mounts start at the first request and stop when the command exits. A config that does not load, or a library that does not open, prints `sctx: <error>` on stderr and exits 1.
+`search`, `describe`, `call` and `mcp` send their requests to the root library. sctx picks the root in this order:
+
+- With `SCTX_URL` set, the root is the library at that URL, reached by the HTTP client rules. sctx sends the value of `SCTX_TOKEN` as the bearer token when it is set. sctx does not read the config.
+- Otherwise the root is the library that the config of the home describes, opened in the sctx process as the [Library section](#library) states. Its stdio mounts start at the first request and stop when the command exits.
+
+No flag sets the root's URL, so only the operator's environment picks a remote root. A config that does not load, a library that does not open, or an `SCTX_URL` that gives no client prints `sctx: <error>` on stderr and exits 1.
 
 ### Output
 
