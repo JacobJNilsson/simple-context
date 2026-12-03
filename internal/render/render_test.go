@@ -1,5 +1,5 @@
-// The tests in this file check the text forms of call content and of errors that the CLI tests do not reach.
-// String content prints as is, and content over the byte limit ends with a notice.
+// The tests in this file check the text forms of search, call content and errors that the CLI tests do not reach.
+// Output over a limit is cut without splitting a rune.
 package render
 
 import (
@@ -66,6 +66,32 @@ func TestDescribeOfALibraryAlignsItsChildren(t *testing.T) {
 		"weather    tool  Weather forecast\n"
 	if out.String() != want {
 		t.Errorf("output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestSearchPrintsShortLines(t *testing.T) {
+	tests := []struct {
+		name   string
+		result protocol.SearchResult
+		want   string
+	}{
+		{name: "no hits print a notice", result: protocol.SearchResult{}, want: "No tools match.\n"},
+		{
+			name:   "a summary over the limit is cut without splitting a rune",
+			result: protocol.SearchResult{Hits: []protocol.Hit{{ID: "a/b", Title: "B", Summary: "ööööö long"}}},
+			want:   "a/b    B: ööööö\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			Search(&out, tt.result, 5)
+
+			if out.String() != tt.want {
+				t.Errorf("output = %q, want %q", out.String(), tt.want)
+			}
+		})
 	}
 }
 

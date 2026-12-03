@@ -407,6 +407,7 @@ The global flag `--home <dir>`, or `--home=<dir>`, comes before the command. It 
 
 | Command | Job |
 |---|---|
+| `sctx search [--in <path>] [--limit <n>] [--json] <query words...>` | Search the tree, or the branch at `--in`. The query is the words joined by spaces. Text mode asks for 10 hits when `--limit` is not set. `--json` leaves the default limit to the library. A search with branch errors exits 0. |
 | `sctx describe [--json] [<path>]` | Describe a tool or a library. No path describes the root. |
 | `sctx call [--json] <path> [<args json> \| -]` | Call a tool. `-` reads the args from stdin. No args means `{}`. Args that are not valid JSON are misuse. |
 | `sctx config` | Print the merged config on stdout, as the [sctx config section](#sctx-config) states. It takes no arguments. A config that does not load prints `sctx: <error>` on stderr and exits 1. |
@@ -417,13 +418,26 @@ With no command, or with an unknown command, sctx prints the usage on stderr and
 
 ### Root library
 
-`describe` and `call` send their request to the root library. The root is the library that the config of the home describes, opened in the sctx process as the [Library section](#library) states. Its stdio mounts start at the first request and stop when the command exits. A config that does not load, or a library that does not open, prints `sctx: <error>` on stderr and exits 1.
+`search`, `describe` and `call` send their request to the root library. The root is the library that the config of the home describes, opened in the sctx process as the [Library section](#library) states. Its stdio mounts start at the first request and stop when the command exits. A config that does not load, or a library that does not open, prints `sctx: <error>` on stderr and exits 1.
 
 ### Output
 
 `--json` prints the reply's `result` object, or its `error` object, as one line of JSON on stdout. An error exits 1.
 
-Text mode is for agents and people. It keeps the output short. `describe` of a tool prints:
+Text mode is for agents and people. It keeps the output short. `search` prints:
+
+```
+team/foods/product    Food product by barcode: Finds name, brand and nutrients of a packaged food.
+team/foods/search     Food search: Finds foods by name words.
+Not searched: team/papers (unavailable: dial tcp 10.0.0.4:443: connection refused)
+```
+
+- One line per hit: the id, padded to 4 spaces past the longest id, then the title, `: ` and the summary cut at 120 runes. A hit without a summary leaves out `: `.
+- One line `Not searched: <path> (<kind>: <message>)` per branch error, after the hits.
+- When `truncated` is set, a last line says "More tools match. Narrow with --in or more words."
+- No hits print "No tools match." before the branch errors.
+
+`describe` of a tool prints:
 
 ```
 team/foods/product: Food product by barcode

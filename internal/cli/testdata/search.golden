@@ -1,0 +1,4 @@
+foods/product      Food product by barcode: Finds name, brand and nutrients of a packaged food.
+foods/nutrients    Nutrients
+foods/search       Food search: Finds foods by name words.
+Not searched: papers (unavailable: the fake leaf fails every request)
