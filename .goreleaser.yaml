@@ -1,0 +1,55 @@
+version: 2
+
+project_name: sctx
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: sctx
+    main: ./cmd/sctx
+    binary: sctx
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: JacobJNilsson
+    name: simple-context
+
+# The cask goes to the public tap. The token comes from the repository secret HOMEBREW_TAP_GITHUB_TOKEN.
+homebrew_casks:
+  - name: sctx
+    repository:
+      owner: JacobJNilsson
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Casks
+    homepage: https://github.com/JacobJNilsson/simple-context
+    description: Lets an agent search, describe and call tools in a tree of context libraries.
+    binaries:
+      - sctx
+    # The binary is not signed or notarized. Remove the quarantine attribute so Gatekeeper does not block it.
+    hooks:
+      post:
+        install_steps: |
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/sctx"]
