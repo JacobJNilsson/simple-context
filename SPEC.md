@@ -186,3 +186,20 @@ The `sctx` binary runs one command and exits with one of these codes: 0 on succe
 | `sctx help`, `sctx --help` | Print the usage on stdout. |
 
 With no command, or with an unknown command, sctx prints the usage on stderr and exits 2. An unknown command first prints `sctx: unknown command "<name>"`.
+
+## Secrets
+
+Config never holds a secret value. A secret field holds a reference in one of two forms:
+
+- `env:NAME` reads the environment variable `NAME` of the library process.
+- `file:PATH` reads the file at `PATH`. A leading `~` in `PATH` stands for the user's home folder.
+
+A reference in any other form, or a form with an empty name or path, is refused. The error never repeats the refused text, because that text may be a pasted secret.
+
+A reference resolves to a value under these rules:
+
+- An `env:` reference fails when the variable is unset or empty.
+- A `file:` reference fails when the file is missing, when another user owns it, or when the group or others may read it. The error names the file.
+- The value of a file is its content without leading and trailing white space. An empty value fails.
+
+Redaction replaces each secret value in a text with `<redacted>`. It replaces the raw value and the forms that the value takes inside a JSON string, with and without the escapes of `<`, `>` and `&`. A longer value is replaced before a shorter one, so a value that holds another value is replaced whole.
