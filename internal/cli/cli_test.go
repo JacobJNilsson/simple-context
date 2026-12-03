@@ -36,6 +36,7 @@ Commands:
   check [--token-env <name>] [--call <tool> --args <json>] (<url> | -- <command> [args...])
                       Run the conformance suite against a library.
                       --token-env needs a URL. A command's stderr lines start with [<program name>].
+  serve [--stdio]     Serve the library on its listeners, or on stdin and stdout with --stdio.
   config              Print the merged config. Secrets print as <set> or <unset>.
   version, --version  Print the version.
   help, --help        Print this usage.
@@ -179,6 +180,26 @@ func TestRun(t *testing.T) {
 			args:       []string{"mcp", "extra"},
 			wantCode:   2,
 			wantStderr: "sctx: mcp takes no arguments\n" + wantUsage,
+		},
+		{
+			name:     "serve --stdio answers a request line and ends with stdin",
+			args:     []string{"--home", home, "serve", "--stdio"},
+			stdin:    `{"sctx":"1","id":"1","op":"describe","params":{}}` + "\n",
+			wantCode: 0,
+			wantStdout: `{"sctx":"1","id":"1","ok":true,"result":{"kind":"library","name":"local","protocol":"1",` +
+				`"children":[{"name":"foods","kind":"library"}]}}` + "\n",
+		},
+		{
+			name:       "serve without a listener exits 1",
+			args:       []string{"--home", t.TempDir(), "serve"},
+			wantCode:   1,
+			wantStderr: "sctx: listen: set listen.http or listen.unix, so that sctx serve has an address to listen on\n",
+		},
+		{
+			name:       "an argument after serve is misuse",
+			args:       []string{"serve", "extra"},
+			wantCode:   2,
+			wantStderr: "sctx: serve takes [--stdio]\n" + wantUsage,
 		},
 	}
 	for _, tc := range cases {

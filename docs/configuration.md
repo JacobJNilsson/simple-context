@@ -78,6 +78,46 @@ A stdio mount runs in its `dir`, or in the folder of the config file that set it
 
 The check that a non-loopback `http` listener has `client_tokens` belongs to `sctx serve`, because only it listens.
 
+## Serve a library
+
+`sctx serve` serves the library of the home at the path `/sctx` on the listeners that `[listen]` names. It runs until you stop it with an interrupt or a terminate signal.
+
+To keep stdio mounts running between commands, serve the library on a Unix socket:
+
+```toml
+# ~/.sctx/config.toml
+[listen]
+unix = "~/.sctx/sctx.sock"
+```
+
+```sh
+sctx serve
+```
+
+The socket has mode 0600, so only your user can connect.
+
+Each listener asks for a token by these rules:
+
+| Listener | Token |
+|---|---|
+| `listen.unix` | None |
+| `listen.http` on `localhost`, `127.0.0.0/8` or `::1` | None |
+| `listen.http` on any other address, such as `0.0.0.0:7410` | One of `listen.client_tokens` |
+
+To serve other machines, listen on a non-loopback address, set at least one client token, and set a TLS certificate:
+
+```toml
+[listen]
+http = "0.0.0.0:7410"
+client_tokens = ["file:~/.sctx/clients/agent-box.token"]
+tls_cert = "~/.sctx/tls/cert.pem"
+tls_key = "~/.sctx/tls/key.pem"
+```
+
+A client then mounts the library with `url = "https://<host>:7410/sctx"` and the same token. `sctx serve` refuses to start when a non-loopback `http` listener has no client token. It warns on stderr when such a listener has no TLS certificate, and when `client_tokens` is set but no listener asks for a token.
+
+`sctx serve --stdio` serves the library on stdin and stdout instead, so another library can mount it as a stdio mount. The [Serve section of SPEC.md](../SPEC.md#serve) states each rule.
+
 ## Print the merged config
 
 `sctx config` prints the config that sctx reads after it merges the layers. Add `--home <dir>` before the command to print another home.
