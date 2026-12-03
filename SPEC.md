@@ -88,6 +88,19 @@ The client reads the envelope whenever the body parses. A non-200 status without
 - A `unix` URL names a socket path, such as `unix:///home/you/.sctx/sctx.sock`. The client sends the request to the path `/sctx` over that socket.
 - A server with client tokens accepts a request whose bearer token matches one of them. It compares the token in constant time. A server without client tokens accepts every request.
 
+### stdio client and server rules
+
+- The client starts the mount's command at the first request and keeps it running for the next requests.
+- The child gets only the environment that the mount names. It inherits no other variable of the library.
+- The client gives each request its own id on the wire, so concurrent requests with the same id each get their own reply. The reply carries the caller's id again.
+- The client waits at most the request's timeout. A late reply becomes kind `timeout`.
+- A child that cannot start or exits before it replies makes the request fail with kind `unavailable`. The next request starts it again.
+- The client ignores a reply line that is not a reply envelope or carries an id it did not send.
+- On close, the client closes the child's stdin, waits 2 s for the child to exit, then kills it.
+- The server answers each request line with one reply line. It handles requests at the same time, so replies may come in any order.
+- The server answers a line that is not a JSON request envelope with kind `bad_request` and id `""`. It answers a line over 1 MiB with kind `too_large` and id `""`. It reads the next line after either reply.
+- The server returns when its stdin ends, after it wrote the last reply.
+
 ### Request envelope
 
 ```json
