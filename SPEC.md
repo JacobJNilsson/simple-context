@@ -185,7 +185,7 @@ Result:
 
 - A hit is always a tool, never a library.
 - `id` is the full path from the receiving library.
-- `score` is in 0 to 1 and set by the receiving library. A leaf may omit it.
+- `score` is in 0 to 1 and set by the receiving library, as "Search fan-out, merge and order" describes. A leaf may omit it.
 - `errors` lists each branch that did not answer. The reply is still `ok: true`. A search fails as a whole only when its own params are bad or `in` does not resolve.
 - `truncated` is true when the merge dropped hits to keep to `limit`.
 
@@ -299,6 +299,35 @@ A router checks each call reply from a mount. A reply without `source.url`, a va
 | `internal` | A bug in the library. | No |
 
 A client treats an unknown kind as `internal`. New kinds are an additive change.
+
+### Search fan-out, merge and order
+
+A library handles a search in these steps:
+
+1. Resolve `in`. Walk its segments through the mount table. The first segment picks a mount, and the rest goes to that mount as its `in`. An empty `in` selects every mount.
+2. Send the search to each selected mount at the same time, with the same `query` and `limit`, the remaining `in`, its own instance id appended to `trace`, and the deadline of step 5.
+3. Prefix each hit's `id` and each branch error's `path` with the mount name.
+4. A mount that fails as a whole adds one entry to `errors`, with the mount name as its `path`. When `in` is not empty and the mount answers `not_found`, `in` does not resolve, and the whole search fails with that error.
+5. Wait until every mount answered or the deadline passed. The deadline is the request's own deadline minus the forwarding margin. A mount that misses the deadline adds an entry of kind `timeout`.
+6. As each mount's reply arrives, clean its hits: truncate `title` to 100 runes and `summary` to 300 runes, and remove control characters. Drop a hit whose `id` is not a valid path.
+7. Score each of that mount's hits with the rule below. When the query is not empty, drop hits with score 0.
+8. Sort that mount's hits as in step 10 and keep its best `limit` hits. Set `truncated` when this drops hits, or when the mount's reply had `truncated` set.
+9. Merge the kept hits of all mounts.
+10. Sort by score, highest first, then by `id` in byte order.
+11. Keep the first `limit` hits. Set `truncated` when this drops hits.
+
+`errors` lists its entries in `path` order.
+
+The score rule ignores the score that a mount sent. Every library in the tree scores the same way, so the order stays the same when a branch is searched directly or through its parent.
+
+- Split the query into terms: lower case, split on every rune that is not a letter or a digit, drop duplicates, keep the first 16.
+- Strong words come from the hit's `id` segments, split on `-` and `_`, and from its `title`. Weak words come from its `summary`.
+- A term matches a word when the word starts with the term.
+- A term scores 2 when it matches a strong word, 1 when it matches only a weak word, and 0 otherwise.
+- The hit's score is the sum divided by twice the number of terms, rounded to 3 decimals.
+- An empty query gives every hit the score 1, so the list sorts by `id`. A query without terms, such as `?!`, counts as empty.
+
+A leaf may answer a search with all its tools and ignore `limit`, and leave the ranking to its parent. Step 8 keeps at most `limit` hits from each mount reply. A library has at most 64 mounts, so one merge holds at most 6,400 hits. The 8 MiB reply limit bounds what one mount reply can hold before step 8.
 
 ### Versioning
 

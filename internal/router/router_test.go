@@ -342,35 +342,29 @@ func TestOwnInstanceInTraceGivesLoop(t *testing.T) {
 	}
 }
 
-func TestRouterMountedUnderItselfGivesLoopWithoutRecursion(t *testing.T) {
+// selfMountedRouter returns a router named root that mounts itself as "self", and a counter of the requests that reached the mount.
+// The loop tests use it to check that a request comes back to the router at most once.
+func selfMountedRouter(t *testing.T) (*Router, *int) {
+	t.Helper()
 	var r *Router
-	visits := 0
+	visits := new(int)
 	self := protocol.HandlerFunc(func(ctx context.Context, req protocol.Request) protocol.Reply {
-		visits++
+		*visits++
 		return r.Handle(ctx, req)
 	})
 	r = newRouter(t, "root", map[string]protocol.Handler{"self": self}, Options{})
+	return r, visits
+}
+
+func TestRouterMountedUnderItselfGivesLoopWithoutRecursion(t *testing.T) {
+	r, visits := selfMountedRouter(t)
 
 	got := replyError(t, r.Handle(context.Background(), describeRequest(t, "self/self/t")))
 
 	if got.Kind != protocol.KindLoop || got.Path != "self" {
 		t.Errorf("error = %+v, want kind loop and path self", got)
 	}
-	if visits != 1 {
-		t.Errorf("the mount got %d requests, want 1", visits)
-	}
-}
-
-func TestSearchIsNotSupportedYet(t *testing.T) {
-	r := newFixture(t)
-	req, err := protocol.NewRequest(protocol.OpSearch, struct{}{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	got := replyError(t, r.Handle(context.Background(), req))
-
-	if got.Kind != protocol.KindBadRequest {
-		t.Errorf("search error kind = %s, want bad_request", got.Kind)
+	if *visits != 1 {
+		t.Errorf("the mount got %d requests, want 1", *visits)
 	}
 }
