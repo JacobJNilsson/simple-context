@@ -15,6 +15,7 @@ import (
 	"github.com/JacobJNilsson/simple-context/internal/mcp"
 	"github.com/JacobJNilsson/simple-context/internal/protocol"
 	"github.com/JacobJNilsson/simple-context/internal/render"
+	"github.com/JacobJNilsson/simple-context/internal/transport"
 )
 
 // textSearchLimit is the default limit of search in text mode, which keeps the hit list short for an agent's context.
@@ -166,8 +167,17 @@ func asProtocolError(err error) *protocol.Error {
 	return &protocol.Error{Kind: protocol.KindInternal, Message: err.Error()}
 }
 
-// root opens the root library from the config of home. The caller closes it, which stops its stdio mounts.
+// root returns the root library. The caller closes it, which stops its stdio mounts.
+// With SCTX_URL set, the root is the library at that URL, reached with the token in SCTX_TOKEN, and config is not read.
+// Otherwise the root is the library that the config of home describes.
 func root(home string, getenv func(string) string, stderr io.Writer) (*library.Library, error) {
+	if url := getenv("SCTX_URL"); url != "" {
+		client, err := transport.NewHTTPClient(url, getenv("SCTX_TOKEN"))
+		if err != nil {
+			return nil, fmt.Errorf("SCTX_URL: %w", err)
+		}
+		return &library.Library{Handler: client}, nil
+	}
 	cfg, err := config.Load(home)
 	if err != nil {
 		return nil, err
