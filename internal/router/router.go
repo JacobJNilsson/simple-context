@@ -17,6 +17,9 @@ import (
 type Options struct {
 	// Description is the text that describe "" shows, and empty shows none.
 	Description string
+	// Secrets are the secret values that the library holds, such as the env secrets of its stdio mounts.
+	// Each reply shows <redacted> in place of them, so a mount that echoes a secret cannot reveal it. Nil redacts nothing.
+	Secrets []string
 }
 
 // Router is a library whose children are its mounts. It routes each request to the mount that owns the first path segment.
@@ -47,7 +50,13 @@ func New(name string, mounts map[string]protocol.Handler, opts Options) (*Router
 }
 
 // Handle checks req, refuses it when the router has forwarded it before, and routes it within req's timeout.
+// The reply shows <redacted> in place of each value of Options.Secrets.
 func (r *Router) Handle(ctx context.Context, req protocol.Request) protocol.Reply {
+	return r.redact(req, r.route(ctx, req))
+}
+
+// route answers req without redaction.
+func (r *Router) route(ctx context.Context, req protocol.Request) protocol.Reply {
 	if err := protocol.CheckRequest(req); err != nil {
 		return protocol.Failure(req, err)
 	}
