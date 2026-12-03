@@ -514,7 +514,7 @@ A reference resolves to a value under these rules:
 
 Redaction replaces each secret value in a text with `<redacted>`. It replaces the raw value and the forms that the value takes inside a JSON string, with and without the escapes of `<`, `>` and `&`. A longer value is replaced before a shorter one, so a value that holds another value is replaced whole.
 
-The router redacts each reply before it returns it. It redacts every secret value that its library holds, so a mount that echoes a secret cannot reveal it. The values are the `env` secrets of its stdio mounts. The router redacts the result and the error's message and path. A result that is no longer valid JSON after the redaction becomes kind `internal`. This happens when a secret value matches a JSON number or literal.
+The router redacts each reply before it returns it. It redacts every secret value that its library holds, so a mount that echoes a secret cannot reveal it. The values are the `env` secrets of its stdio mounts, the tokens of its mounts, and its client tokens that resolve. The router redacts the result and the error's message and path. A result that is no longer valid JSON after the redaction becomes kind `internal`. This happens when a secret value matches a JSON number or literal.
 
 ## Config
 
@@ -577,7 +577,7 @@ sctx opens the library that the config of its home describes. The library is a r
 
 - A mount with `enabled = false` is left out.
 - A stdio mount runs its `command`. Its working folder is its `dir`, or the folder of the config file that set its `command`. Its child gets each `env` entry with the resolved value of its secret reference.
-- A mount with a `url` is not supported yet. Opening a config that has one fails and names the mount.
+- A mount with a `url` is a remote library, reached by the HTTP client rules. It gets its `token`, when it has one, as its bearer token. A `token` that does not resolve makes the open fail and names the key, such as `mounts.team.token`.
 - An `env` secret that does not resolve makes the open fail. The error names the key, such as `mounts.foods.env.OFF_KEY`.
 - Opening starts no child. A stdio mount starts at its first request, as the stdio client rules state.
 - A mount's `timeout` caps the `timeout_ms` of each request that the mount gets. A request with a longer or a default timeout gets the mount's `timeout`.
