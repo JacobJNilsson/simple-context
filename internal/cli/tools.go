@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/JacobJNilsson/simple-context/internal/config"
 	"github.com/JacobJNilsson/simple-context/internal/library"
@@ -18,6 +19,12 @@ import (
 // maxCallOutput is the most content bytes that call prints in text mode, so one large result cannot flood an agent's context.
 const maxCallOutput = 64 << 10
 
+// textSearchLimit is the default limit of search in text mode, which keeps the hit list short for an agent's context.
+const textSearchLimit = 10
+
+// searchSummaryRunes is the most summary runes that one hit line of search prints, so each hit stays one short line.
+const searchSummaryRunes = 120
+
 // streams holds what a command reads and writes besides its arguments.
 type streams struct {
 	home   string
@@ -25,6 +32,24 @@ type streams struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
+}
+
+// search runs sctx search: it searches the branch of --in, or the whole tree, for the query words in args.
+// Text mode asks for textSearchLimit hits when --limit is not set, and --json leaves the default to the library.
+func search(args []string, s streams) int {
+	flags, asJSON := toolFlags("search")
+	in := flags.String("in", "", "search only the branch at this path")
+	limit := flags.Int("limit", 0, "the most hits to return")
+	if err := flags.Parse(args); err != nil {
+		return misuse(s.stderr, "search takes [--in <path>] [--limit <n>] [--json] <query words...>")
+	}
+	params := protocol.SearchParams{Query: strings.Join(flags.Args(), " "), In: *in, Limit: *limit}
+	if params.Limit == 0 && !*asJSON {
+		params.Limit = textSearchLimit
+	}
+	return exchange(s, protocol.OpSearch, params, *asJSON, func(w io.Writer, r protocol.SearchResult) {
+		render.Search(w, r, searchSummaryRunes)
+	})
 }
 
 // describe runs sctx describe: it describes the tool or library at the path in args, or the root when args name no path.

@@ -1,0 +1,1 @@
+{"hits":[{"id":"foods/nutrients","title":"Nutrients","score":1},{"id":"foods/product","title":"Food product by barcode","summary":"Finds name, brand and nutrients of a packaged food.","score":0.5}],"truncated":false}

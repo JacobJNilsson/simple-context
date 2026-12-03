@@ -23,6 +23,8 @@ Global flags:
   --home <dir>        Use this home folder instead of $SCTX_HOME or ~/.sctx.
 
 Commands:
+  search [--in <path>] [--limit <n>] [--json] <query words...>
+                      Search the tree, or the branch at --in. Text mode shows 10 hits unless --limit is set.
   describe [--json] [<path>]
                       Describe a tool or a library. No path describes the root.
   call [--json] <path> [<args json> | -]
@@ -50,6 +52,8 @@ func Run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 	}
 	s := streams{home: config.Home(home, getenv), getenv: getenv, stdin: stdin, stdout: stdout, stderr: stderr}
 	switch args[0] {
+	case "search":
+		return search(args[1:], s)
 	case "describe":
 		return describe(args[1:], s)
 	case "call":

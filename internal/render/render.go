@@ -12,8 +12,45 @@ import (
 	"github.com/JacobJNilsson/simple-context/internal/protocol"
 )
 
-// childPadding is the number of spaces between the longest child name and the kind column of a library describe.
-const childPadding = 4
+// columnPadding is the number of spaces between the longest name in the first column and the second column.
+// It is the gap after the child names of a library describe and after the hit ids of a search.
+const columnPadding = 4
+
+// Search writes r as text: one line per hit, one "Not searched" line per branch error, and a notice when r is truncated.
+// A hit line holds the id, padded to one column, then the title and the summary cut at summaryRunes.
+func Search(w io.Writer, r protocol.SearchResult, summaryRunes int) {
+	var b strings.Builder
+	if len(r.Hits) == 0 {
+		b.WriteString("No tools match.\n")
+	}
+	width := 0
+	for _, h := range r.Hits {
+		width = max(width, len(h.ID))
+	}
+	for _, h := range r.Hits {
+		b.WriteString(h.ID + strings.Repeat(" ", width-len(h.ID)+columnPadding) + h.Title)
+		if h.Summary != "" {
+			b.WriteString(": " + cutRunes(h.Summary, summaryRunes))
+		}
+		b.WriteString("\n")
+	}
+	for _, e := range r.Errors {
+		fmt.Fprintf(&b, "Not searched: %s (%s: %s)\n", e.Path, e.Kind, e.Message)
+	}
+	if r.Truncated {
+		b.WriteString("More tools match. Narrow with --in or more words.\n")
+	}
+	_, _ = io.WriteString(w, b.String())
+}
+
+// cutRunes returns s cut to at most maxRunes runes.
+func cutRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes])
+}
 
 // Describe writes d as text: a tool's title, description, source and input schema, or a library's header and children.
 func Describe(w io.Writer, d protocol.Description) {
@@ -69,7 +106,7 @@ func describeLibrary(b *strings.Builder, d protocol.Description) {
 		width = max(width, len(names[i]))
 	}
 	for i, c := range d.Children {
-		b.WriteString(names[i] + strings.Repeat(" ", width-len(names[i])+childPadding) + c.Kind)
+		b.WriteString(names[i] + strings.Repeat(" ", width-len(names[i])+columnPadding) + c.Kind)
 		if c.Title != "" {
 			b.WriteString("  " + c.Title)
 		}
