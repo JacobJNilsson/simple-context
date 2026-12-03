@@ -8,11 +8,25 @@ Adapters live in a separate repo (to come). An adapter is a leaf library that wr
 
 ## Status
 
-sctx is at an early stage. The binary prints its version and its usage, and nothing more yet. [SPEC.md](SPEC.md) states the scope and the decisions that the first version follows.
+sctx is at an early stage. It can describe and call the tools of stdio mounts, and print the merged config. [SPEC.md](SPEC.md) states the scope and the decisions that the first version follows.
 
 ## Build
 
 sctx needs Go. Install the binary with `make install`, and print its version with `sctx --version`.
+
+## Quick start
+
+Mount an adapter that runs as a local program, and call one of its tools. This example uses a scratch home and an adapter program `my-adapter` in the current folder that serves a tool `echo`:
+
+```sh
+export SCTX_HOME="$(mktemp -d)"
+printf '[mounts.hello]\ncommand = ["%s"]\n' "$PWD/my-adapter" > "$SCTX_HOME/config.toml"
+sctx describe
+sctx describe hello/echo
+sctx call hello/echo '{"text":"hi"}'
+```
+
+sctx starts the adapter at the first request and stops it when the command exits. The adapter runs in the folder of the config file, so the example gives `command` an absolute path. `sctx describe` lists the mounts of the root. `sctx call` prints the source, the license, the fetch time and the libraries that the result passed through, then the content. Add `--json` to get the result as one line of JSON. [docs/configuration.md](docs/configuration.md) shows every config key.
 
 ## License
 

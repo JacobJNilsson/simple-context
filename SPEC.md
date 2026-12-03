@@ -407,11 +407,56 @@ The global flag `--home <dir>`, or `--home=<dir>`, comes before the command. It 
 
 | Command | Job |
 |---|---|
+| `sctx describe [--json] [<path>]` | Describe a tool or a library. No path describes the root. |
+| `sctx call [--json] <path> [<args json> \| -]` | Call a tool. `-` reads the args from stdin. No args means `{}`. Args that are not valid JSON are misuse. |
 | `sctx config` | Print the merged config on stdout, as the [sctx config section](#sctx-config) states. It takes no arguments. A config that does not load prints `sctx: <error>` on stderr and exits 1. |
 | `sctx version`, `sctx --version` | Print the version on stdout. A plain build prints `dev`. A release build prints its release version. |
 | `sctx help`, `sctx --help` | Print the usage on stdout. |
 
 With no command, or with an unknown command, sctx prints the usage on stderr and exits 2. An unknown command first prints `sctx: unknown command "<name>"`.
+
+### Root library
+
+`describe` and `call` send their request to the root library. The root is the library that the config of the home describes, opened in the sctx process as the [Library section](#library) states. Its stdio mounts start at the first request and stop when the command exits. A config that does not load, or a library that does not open, prints `sctx: <error>` on stderr and exits 1.
+
+### Output
+
+`--json` prints the reply's `result` object, or its `error` object, as one line of JSON on stdout. An error exits 1.
+
+Text mode is for agents and people. It keeps the output short. `describe` of a tool prints:
+
+```
+team/foods/product: Food product by barcode
+Looks up one product by its EAN-13 barcode. Returns the name, brand, ingredients and nutrients per 100 g.
+Source: https://world.openfoodfacts.org
+License: ODbL-1.0
+Input: {"type":"object","properties":{"barcode":{"type":"string"}},"required":["barcode"]}
+```
+
+`describe` of a library prints a header line and one line per child. The header is the id, then the library's name and protocol in parentheses, then `: ` and the description. The root has an empty id, so its header starts with `library <name>, protocol <protocol>`. A child line holds the child's name, with `/` after a library name, padded to 4 spaces past the longest name. Then come the kind and, for a child with a title, two spaces and the title.
+
+```
+team (library team-library, protocol 1): Shared data sources of the team.
+foods/     library
+weather    tool  Weather forecast
+```
+
+`call` prints the source URL, the license, the fetch time and the via path, leaf first, then the content:
+
+```
+Source: https://world.openfoodfacts.org/api/v2/product/7310865004703
+License: ODbL-1.0
+Fetched: 2026-12-03T10:15:00Z
+Via: openfoodfacts < team-library < local
+{
+  "name": "Havregryn",
+  "brand": "Kungsörnen"
+}
+```
+
+- String content prints as is. Other content prints as indented JSON.
+- Text mode cuts content at 64 KiB, without splitting a character, and ends with the line "Output cut at 64 KiB. Run with --json for all of it."
+- An error prints `sctx: <kind>: <message> (<path>)` on stderr and exits 1. An error without a path leaves out ` (<path>)`.
 
 ## Secrets
 
