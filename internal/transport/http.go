@@ -141,13 +141,22 @@ func HTTPHandler(h protocol.Handler, tokens []string) http.Handler {
 			writeFailure(w, http.StatusRequestEntityTooLarge, protocol.KindTooLarge, message)
 			return
 		}
-		var req protocol.Request
-		if err != nil || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) || json.Unmarshal(raw, &req) != nil {
+		req, ok := decodeRequest(raw)
+		if err != nil || !ok {
 			writeFailure(w, http.StatusBadRequest, protocol.KindBadRequest, "the body must be a JSON request envelope")
 			return
 		}
 		writeReply(w, http.StatusOK, h.Handle(r.Context(), req))
 	})
+}
+
+// decodeRequest returns the request envelope in raw, and false when raw is not a JSON object that decodes as one.
+func decodeRequest(raw []byte) (protocol.Request, bool) {
+	var req protocol.Request
+	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) || json.Unmarshal(raw, &req) != nil {
+		return protocol.Request{}, false
+	}
+	return req, true
 }
 
 // validToken reports whether the Authorization header holds a bearer token from tokens.
