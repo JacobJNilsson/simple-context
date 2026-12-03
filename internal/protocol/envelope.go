@@ -134,7 +134,7 @@ func (r Reply) Decode(v any) error {
 	return nil
 }
 
-// CheckRequest returns the error that req's envelope breaks first, or nil when the envelope is valid.
+// CheckRequest returns the error that req's envelope or params break first, or nil when the request is valid.
 func CheckRequest(req Request) *Error {
 	if req.Version != Version {
 		return &Error{
@@ -154,5 +154,5 @@ func CheckRequest(req Request) *Error {
 	if len(req.Trace) > MaxTraceEntries {
 		return &Error{Kind: KindTooDeep, Message: fmt.Sprintf("the trace holds more than %d entries", MaxTraceEntries)}
 	}
-	return nil
+	return checkParams(req)
 }

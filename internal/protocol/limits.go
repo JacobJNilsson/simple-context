@@ -17,6 +17,7 @@ const (
 	MaxInputSchemaBytes  = 64 << 10
 	MaxErrorMessageRunes = 300
 	MaxPathSegments      = 8
+	MaxPathBytes         = 256
 	MaxTraceEntries      = 8
 	MaxMounts            = 64
 )
