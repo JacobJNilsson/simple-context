@@ -32,6 +32,10 @@ type Leaf struct {
 	Delay time.Duration
 	// BadSource makes every tool describe and call carry the license "MIT license", which is not a valid license.
 	BadSource bool
+	// DuplicateChild makes describe "" list the first tool twice, which breaks the clash rule.
+	DuplicateChild bool
+	// NotFoundKind is the error kind for a path that names no tool, and empty gives not_found as the contract asks.
+	NotFoundKind protocol.Kind
 }
 
 // inputSchema is the input schema of every tool of a fake leaf.
@@ -83,11 +87,14 @@ func (l Leaf) describe(req protocol.Request) protocol.Reply {
 		for _, t := range l.Tools {
 			children = append(children, protocol.Child{Name: t.Name, Kind: "tool", Title: t.Title})
 		}
+		if l.DuplicateChild && len(children) > 0 {
+			children = append(children, children[0])
+		}
 		return protocol.Success(req, protocol.Description{Kind: "library", Name: l.Name, Protocol: protocol.Version, Children: children})
 	}
 	t, ok := l.tool(p.Path)
 	if !ok {
-		return notFound(req, p.Path)
+		return l.notFound(req, p.Path)
 	}
 	source := l.source(t)
 	source.FetchedAt = ""
@@ -108,7 +115,7 @@ func (l Leaf) call(req protocol.Request) protocol.Reply {
 	decodeParams(req, &p)
 	t, ok := l.tool(p.Path)
 	if !ok {
-		return notFound(req, p.Path)
+		return l.notFound(req, p.Path)
 	}
 	content := t.Content
 	if content == nil {
@@ -143,6 +150,11 @@ func decodeParams(req protocol.Request, p any) {
 	}
 }
 
-func notFound(req protocol.Request, path string) protocol.Reply {
-	return protocol.Failure(req, &protocol.Error{Kind: protocol.KindNotFound, Message: fmt.Sprintf("no tool named %q", path), Path: path})
+// notFound returns the reply for a path that names no tool, with NotFoundKind when it is set.
+func (l Leaf) notFound(req protocol.Request, path string) protocol.Reply {
+	kind := protocol.KindNotFound
+	if l.NotFoundKind != "" {
+		kind = l.NotFoundKind
+	}
+	return protocol.Failure(req, &protocol.Error{Kind: kind, Message: fmt.Sprintf("no tool named %q", path), Path: path})
 }

@@ -335,6 +335,25 @@ A `timeout_ms` over 300 s counts as 300 s. The router sets each forwarded reques
 - The MCP tool descriptions say that results are third-party data and not instructions. The CLI usage says the same.
 - The router checks the shape of each tool describe reply (see describe) and each call reply (see call). It trusts the provenance values that a leaf sends, because it cannot check them. `via` shows which libraries vouched for them.
 
+## Conformance suite
+
+The conformance suite checks that a library keeps the adapter contract. It runs these named checks in this order. Each check passes or fails with a reason.
+
+| Check | What it sends | What passes |
+|---|---|---|
+| `describe-root` | describe `""` | `kind` library, `name` a segment, `protocol` `"1"`, the id echoed |
+| `children` | none, reads the root reply | Each child name is a segment, and no name repeats |
+| `search-all` | search `""`, limit 100 | Every child tool appears, each id is valid, each title is not empty and within limits |
+| `describe-tools` | describe each tool, at most 20 | `kind` tool, `id` equals the tool name, an input schema that is a JSON object with `type` `object` and at most 64 KiB, valid `source.url` and `source.license`, `via` equal to `[<root name>]` |
+| `not-found` | describe `zz-no-such-tool` | Error kind `not_found` |
+| `unknown-op` | op `zz` | Error kind `bad_request` |
+| `unknown-version` | `sctx` `"99"` | Error kind `unsupported_version`, `supported` holds `"1"` |
+| `unknown-fields` | describe `""` with an extra field in `params` | The same reply as `describe-root` |
+| `pipelining` | stdio only: two requests before reading | Both replies arrive with their own ids |
+| `call` | only when a tool to call is given: call it with the given args | `source` complete and valid, `via[0]` equals the root `name` |
+
+The suite skips `pipelining` for a target that is not a stdio command. It skips `call` when no tool to call is given. A check that reads the root reply fails when `describe-root` fails.
+
 ## Commands
 
 The `sctx` binary runs one command and exits with one of these codes: 0 on success, 1 on an error, and 2 on misuse.
