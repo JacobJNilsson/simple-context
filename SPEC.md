@@ -337,10 +337,13 @@ A `timeout_ms` over 300 s counts as 300 s. The router sets each forwarded reques
 
 ## Commands
 
-The `sctx` binary runs one command and exits with one of these codes: 0 on success, and 2 on misuse.
+The `sctx` binary runs one command and exits with one of these codes: 0 on success, 1 on an error, and 2 on misuse.
+
+The global flag `--home <dir>`, or `--home=<dir>`, comes before the command. It names the home folder and overrides `$SCTX_HOME`. A `--home` without a folder is misuse.
 
 | Command | Job |
 |---|---|
+| `sctx config` | Print the merged config on stdout, as the [sctx config section](#sctx-config) states. It takes no arguments. A config that does not load prints `sctx: <error>` on stderr and exits 1. |
 | `sctx version`, `sctx --version` | Print the version on stdout. A plain build prints `dev`. A release build prints its release version. |
 | `sctx help`, `sctx --help` | Print the usage on stdout. |
 
@@ -407,3 +410,13 @@ Config load refuses a value under these rules. Each error names the key and the 
 A `~` at the start of `listen.unix`, `listen.tls_cert`, `listen.tls_key` or a mount's `dir` expands to the user's home folder.
 
 The check that a non-loopback `http` listener has `client_tokens` belongs to `sctx serve`, because only it listens.
+
+### sctx config
+
+`sctx config` prints the merged config of the home in TOML form. [docs/configuration.md](docs/configuration.md#print-the-merged-config) shows an example.
+
+- Comment lines name the home and each config file that exists, lowest layer first. A home without config files prints `# Files, lowest first: none`.
+- A secret prints as `<set>` when its reference resolves, and as `<unset>` when it does not. The printout never holds a secret value or the target of a reference.
+- A key prints only when a file sets it. `name` always prints. `enabled` prints only as `enabled = false`.
+- Mounts print in name order. Each `env` entry prints as `env.<NAME>`, in name order.
+- Paths print with a leading `~` expanded. `timeout` prints as a Go duration, such as `30s`.
