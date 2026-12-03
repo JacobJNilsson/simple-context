@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,9 +18,183 @@ import (
 )
 
 // TestMain lets the test binary serve as a fake leaf child, when a stdio test starts it with fakeleaf.Command.
+// It also serves as a broken child, when a stdio test starts it with brokenChild.
 func TestMain(m *testing.M) {
 	fakeleaf.ServeIfChild()
+	serveIfBrokenChild()
 	os.Exit(m.Run())
+}
+
+// brokenEnv is the variable that names the way a broken child breaks the protocol.
+const brokenEnv = "SCTX_TRANSPORT_BROKEN"
+
+// The ways a broken child breaks the protocol, as values of brokenEnv.
+const (
+	// crashOnCall serves twoTools and exits at its first call request without a reply.
+	crashOnCall = "crash-on-call"
+	// longLine answers each request with one line of 8 MiB + 1 byte.
+	longLine = "long-line"
+	// showEnv answers each request with a call result whose content is the child's environment, sorted.
+	showEnv = "show-env"
+	// stderrLines writes the lines "one" and "two" to stderr and then serves twoTools.
+	stderrLines = "stderr-lines"
+)
+
+// serveIfBrokenChild serves stdin and stdout in the way that brokenEnv names, and exits, and returns at once when brokenEnv is unset.
+func serveIfBrokenChild() {
+	mode, found := os.LookupEnv(brokenEnv)
+	if !found {
+		return
+	}
+	handler := protocol.HandlerFunc(twoTools.Handle)
+	switch mode {
+	case crashOnCall:
+		handler = func(ctx context.Context, req protocol.Request) protocol.Reply {
+			if req.Op == protocol.OpCall {
+				os.Exit(1)
+			}
+			return twoTools.Handle(ctx, req)
+		}
+	case longLine:
+		handler = func(context.Context, protocol.Request) protocol.Reply {
+			_, _ = os.Stdout.WriteString(strings.Repeat("x", protocol.MaxReplyBytes+1) + "\n")
+			// The child waits for the client to kill it, so the reply never comes.
+			time.Sleep(time.Hour)
+			return protocol.Reply{}
+		}
+	case showEnv:
+		handler = func(_ context.Context, req protocol.Request) protocol.Reply {
+			env := os.Environ()
+			slices.Sort(env)
+			content, _ := json.Marshal(env)
+			return protocol.Success(req, protocol.CallResult{Content: content})
+		}
+	case stderrLines:
+		_, _ = os.Stderr.WriteString("one\ntwo\n")
+	}
+	_ = transport.ServeStdio(context.Background(), handler, os.Stdin, os.Stdout)
+	os.Exit(0)
+}
+
+// startBrokenChild returns a client for the test binary as a child that breaks the protocol in the way mode names.
+// The child gets the extra environment entries env, and its stderr goes to stderr. The client closes when the test ends.
+func startBrokenChild(t *testing.T, mode string, env []string, stderr io.Writer) *transport.StdioClient {
+	t.Helper()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := transport.NewStdioClient(transport.StdioMount{
+		Command: []string{binary, "-test.run=^$"},
+		Env:     append([]string{brokenEnv + "=" + mode}, env...),
+		Stderr:  stderr,
+		Name:    "broken",
+	})
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+// call returns the request that calls path, with the id 8.
+func call(path string) protocol.Request {
+	return protocol.Request{Version: "1", ID: "8", Op: protocol.OpCall, Params: json.RawMessage(`{"path":"` + path + `"}`)}
+}
+
+// failureOf returns the error of reply, and fails the test when reply is a success.
+func failureOf(t *testing.T, reply protocol.Reply) *protocol.Error {
+	t.Helper()
+	if reply.OK || reply.Error == nil {
+		t.Fatalf("reply = %+v, want a failure", reply)
+	}
+	return reply.Error
+}
+
+// The restart rule: a crash fails the open request with unavailable, and the client starts no child within 5 s of the crash.
+func TestStdioClientRestartsACrashedChildAfter5Seconds(t *testing.T) {
+	t.Parallel()
+	client := startBrokenChild(t, crashOnCall, nil, io.Discard)
+
+	crashed := failureOf(t, client.Handle(context.Background(), call("a")))
+	early := failureOf(t, client.Handle(context.Background(), describe("a")))
+	time.Sleep(5 * time.Second)
+	late := client.Handle(context.Background(), describe("a"))
+
+	if crashed.Kind != protocol.KindUnavailable {
+		t.Errorf("the call that crashed the child: kind %s, want unavailable", crashed.Kind)
+	}
+	if early.Kind != protocol.KindUnavailable || !strings.Contains(early.Message, "restarting") {
+		t.Errorf("a describe at once after the crash: kind %s and message %q, want unavailable and restarting", early.Kind, early.Message)
+	}
+	if !late.OK {
+		t.Errorf("a describe 5 s after the crash: %+v, want a success", late.Error)
+	}
+}
+
+func TestStdioClientFailsALineOver8MiBWithTooLarge(t *testing.T) {
+	client := startBrokenChild(t, longLine, nil, io.Discard)
+
+	got := failureOf(t, client.Handle(context.Background(), describe("a")))
+
+	if got.Kind != protocol.KindTooLarge {
+		t.Errorf("kind %s, want too_large", got.Kind)
+	}
+}
+
+func TestStdioClientGivesTheChildOnlyFourLibraryVariablesAndTheMountEnv(t *testing.T) {
+	home, tmp := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("LANG", "C.UTF-8")
+	t.Setenv("SCTX_OTHER_TOKEN", "must-not-reach-the-child")
+	client := startBrokenChild(t, showEnv, []string{"OFF_KEY=k"}, io.Discard)
+
+	var result protocol.CallResult
+	if err := client.Handle(context.Background(), call("a")).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"HOME=" + home, "LANG=C.UTF-8", "OFF_KEY=k", "PATH=" + os.Getenv("PATH"), brokenEnv + "=" + showEnv, "TMPDIR=" + tmp}
+	slices.Sort(want)
+	var got []string
+	if err := json.Unmarshal(result.Content, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("child environment = %q, want %q", got, want)
+	}
+}
+
+func TestStdioClientPrefixesEachStderrLineWithTheMountName(t *testing.T) {
+	var stderr syncBuffer
+	client := startBrokenChild(t, stderrLines, nil, &stderr)
+
+	if reply := client.Handle(context.Background(), describe("a")); !reply.OK {
+		t.Fatal(reply.Error)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "[broken] one\n[broken] two\n"; stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+// syncBuffer is a strings.Builder that the child's stderr copier and the test can use at the same time.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // twoTools is a leaf with the tools a and b, and it waits 100 ms before each reply, so two requests are open at the same time.

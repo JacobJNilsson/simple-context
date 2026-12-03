@@ -91,10 +91,13 @@ The client reads the envelope whenever the body parses. A non-200 status without
 ### stdio client and server rules
 
 - The client starts the mount's command at the first request and keeps it running for the next requests.
-- The child gets only the environment that the mount names. It inherits no other variable of the library.
+- The child gets `PATH`, `HOME`, `LANG` and `TMPDIR` from the library, when they are set, plus the variables that the mount names. It inherits no other variable of the library, so it never sees another mount's token.
+- The client writes the child's stderr to the library's stderr, with each line prefixed by `[<mount name>] `.
 - The client gives each request its own id on the wire, so concurrent requests with the same id each get their own reply. The reply carries the caller's id again.
 - The client waits at most the request's timeout. A late reply becomes kind `timeout`.
-- A child that cannot start or exits before it replies makes the request fail with kind `unavailable`. The next request starts it again.
+- A child that cannot start makes the request fail with kind `unavailable`.
+- When the child exits, all pending requests fail with kind `unavailable`. The next request starts it again, but not within 5 s of the exit. Inside those 5 s, requests fail with kind `unavailable` and a message that says "restarting".
+- A reply line over 8 MiB makes the client kill the child. Its pending requests fail with kind `too_large`, and the 5 s rule applies to the next start.
 - The client ignores a reply line that is not a reply envelope or carries an id it did not send.
 - On close, the client closes the child's stdin, waits 2 s for the child to exit, then kills it.
 - The server answers each request line with one reply line. It handles requests at the same time, so replies may come in any order.
