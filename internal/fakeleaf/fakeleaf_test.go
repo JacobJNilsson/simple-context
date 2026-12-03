@@ -74,6 +74,20 @@ func TestHandle(t *testing.T) {
 			wantKind: protocol.KindNotFound,
 		},
 		{
+			name:       "describe with DuplicateChild lists the first tool twice",
+			leaf:       Leaf{Name: "leaf", Tools: []Tool{tool}, DuplicateChild: true},
+			op:         protocol.OpDescribe,
+			params:     protocol.DescribeParams{},
+			wantResult: `{"kind":"library","name":"leaf","protocol":"1","children":[{"name":"echo","kind":"tool","title":"Echo"},{"name":"echo","kind":"tool","title":"Echo"}]}`,
+		},
+		{
+			name:     "describe a missing tool with NotFoundKind gives that kind",
+			leaf:     Leaf{Name: "leaf", Tools: []Tool{tool}, NotFoundKind: protocol.KindInternal},
+			op:       protocol.OpDescribe,
+			params:   protocol.DescribeParams{Path: "zz"},
+			wantKind: protocol.KindInternal,
+		},
+		{
 			name:     "Fail fails every request",
 			leaf:     Leaf{Name: "leaf", Tools: []Tool{tool}, Fail: protocol.KindUpstream},
 			op:       protocol.OpDescribe,
