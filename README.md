@@ -10,9 +10,13 @@ Adapters live in a separate repo (to come). An adapter is a leaf library that wr
 
 sctx is at an early stage. It can search, describe and call the tools of stdio mounts, serve them to an agent over MCP, and print the merged config. [SPEC.md](SPEC.md) states the scope and the decisions that the first version follows.
 
-## Build
+## Install
 
-sctx needs Go. Install the binary with `make install`, and print its version with `sctx --version`.
+- macOS: `brew install jacobjnilsson/tap/sctx`
+- Linux: download the amd64 or arm64 tarball from GitHub Releases, and put `sctx` in a folder on your `PATH`.
+- From source: run `make install`. It needs Go.
+
+Print the installed version with `sctx --version`. [docs/releasing.md](docs/releasing.md) describes how a release is made.
 
 ## Quick start
 
