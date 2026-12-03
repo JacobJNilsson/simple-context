@@ -74,7 +74,7 @@ Config load refuses a value under these rules. Each error names the key and the 
 
 A `~` at the start of `listen.unix`, `listen.tls_cert`, `listen.tls_key` or a mount's `dir` expands to the user's home folder.
 
-A stdio mount runs in its `dir`, or in the folder of the config file that set its `command`. Its child gets only `PATH`, `HOME`, `LANG`, `TMPDIR` and its `env` entries. A mount's `timeout` caps the time that each request to the mount may take. A mount with a `url` is not supported yet. The [Library section of SPEC.md](../SPEC.md#library) states how sctx opens the mounts.
+A stdio mount runs in its `dir`, or in the folder of the config file that set its `command`. Its child gets only `PATH`, `HOME`, `LANG`, `TMPDIR` and its `env` entries. A mount's `timeout` caps the time that each request to the mount may take. A mount with a `url` gets its `token` as a bearer token. The [Library section of SPEC.md](../SPEC.md#library) states how sctx opens the mounts.
 
 The check that a non-loopback `http` listener has `client_tokens` belongs to `sctx serve`, because only it listens.
 

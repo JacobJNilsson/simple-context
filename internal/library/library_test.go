@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"github.com/JacobJNilsson/simple-context/internal/library"
 	"github.com/JacobJNilsson/simple-context/internal/protocol"
 	"github.com/JacobJNilsson/simple-context/internal/secret"
+	"github.com/JacobJNilsson/simple-context/internal/transport"
 )
 
 // TestMain lets the test binary serve as a fake leaf child, when a stdio mount starts it with the command of fakeleaf.Command.
@@ -42,6 +44,15 @@ func stdioMount(t *testing.T, name string, leaf fakeleaf.Leaf) (mount config.Mou
 		File:    filepath.Join(t.TempDir(), "config.toml"),
 	}
 	return mount, map[string]string{"TEST_LEAF": value}
+}
+
+// urlMount returns an enabled mount named name whose url reaches leaf on an HTTP test server until the test ends.
+// The server asks for one of tokens, and asks for none when tokens is empty.
+func urlMount(t *testing.T, name string, leaf fakeleaf.Leaf, tokens []string) config.Mount {
+	t.Helper()
+	server := httptest.NewServer(transport.HTTPHandler(leaf, tokens))
+	t.Cleanup(server.Close)
+	return config.Mount{Name: name, URL: server.URL + "/sctx", Enabled: true}
 }
 
 // open returns the library of cfg with the environment variables vars, and closes it when the test ends.
@@ -91,6 +102,20 @@ func TestOpenServesAStdioMountUnderItsName(t *testing.T) {
 	}
 }
 
+func TestOpenServesAStdioMountAndAURLMount(t *testing.T) {
+	stdio, vars := stdioMount(t, "foods", fakeleaf.Leaf{Name: "hello"})
+	remote := urlMount(t, "team", fakeleaf.Leaf{Name: "remote"}, nil)
+	lib := open(t, config.Config{Name: "local", Mounts: []config.Mount{stdio, remote}}, vars)
+
+	root := describe(t, lib, "")
+	team := describe(t, lib, "team")
+
+	wantChildren := []protocol.Child{{Name: "foods", Kind: "library"}, {Name: "team", Kind: "library"}}
+	if !reflect.DeepEqual(root.Children, wantChildren) || team.Name != "remote" {
+		t.Errorf("children = %+v and describe team gives name %q, want %+v and remote", root.Children, team.Name, wantChildren)
+	}
+}
+
 func TestOpenLeavesOutADisabledMount(t *testing.T) {
 	mount, vars := stdioMount(t, "foods", fakeleaf.Leaf{Name: "hello"})
 	mount.Enabled = false
@@ -137,9 +162,9 @@ func TestOpenRefusesAMountItCannotBuild(t *testing.T) {
 			wantKey: "mounts.foods.env.KEY",
 		},
 		{
-			name:    "url mount",
-			mount:   config.Mount{Name: "team", URL: "https://ctx.example.org/sctx", Enabled: true},
-			wantKey: "mounts.team",
+			name:    "url mount with a token that does not resolve",
+			mount:   config.Mount{Name: "team", URL: "https://ctx.example.org/sctx", Token: unset, Enabled: true},
+			wantKey: "mounts.team.token",
 		},
 	}
 	for _, tt := range tests {
@@ -165,6 +190,39 @@ func TestReplyRedactsAnEnvSecret(t *testing.T) {
 	lib := open(t, config.Config{Name: "local", Mounts: []config.Mount{mount}}, vars)
 
 	tool := describe(t, lib, "foods/echo")
+
+	if tool.Title != "<redacted>" {
+		t.Errorf("title = %q, want <redacted>", tool.Title)
+	}
+}
+
+// TestReplyRedactsAClientToken checks that a client token that resolves never reaches a reply, even when a mount echoes it.
+func TestReplyRedactsAClientToken(t *testing.T) {
+	const token = "c1ient-t0ken"
+	leaf := fakeleaf.Leaf{Name: "hello", Tools: []fakeleaf.Tool{{Name: "echo", Title: token, Source: source}}}
+	mount, vars := stdioMount(t, "foods", leaf)
+	ref, _ := secret.ParseRef("env:TEST_CLIENT_TOKEN")
+	vars["TEST_CLIENT_TOKEN"] = token
+	cfg := config.Config{Name: "local", Listen: config.Listen{ClientTokens: []secret.Ref{ref}}, Mounts: []config.Mount{mount}}
+	lib := open(t, cfg, vars)
+
+	tool := describe(t, lib, "foods/echo")
+
+	if tool.Title != "<redacted>" {
+		t.Errorf("title = %q, want <redacted>", tool.Title)
+	}
+}
+
+// TestReplyRedactsATokenOfAURLMount checks that a URL mount gets its token, and that the token never reaches a reply.
+// The mount serves over HTTP and asks for the token, and its tool title equals the token, as a mount that echoes it would send it.
+func TestReplyRedactsATokenOfAURLMount(t *testing.T) {
+	const token = "m0unt-t0ken"
+	leaf := fakeleaf.Leaf{Name: "remote", Tools: []fakeleaf.Tool{{Name: "echo", Title: token, Source: source}}}
+	mount := urlMount(t, "team", leaf, []string{token})
+	mount.Token, _ = secret.ParseRef("env:TEST_TOKEN")
+	lib := open(t, config.Config{Name: "local", Mounts: []config.Mount{mount}}, map[string]string{"TEST_TOKEN": token})
+
+	tool := describe(t, lib, "team/echo")
 
 	if tool.Title != "<redacted>" {
 		t.Errorf("title = %q, want <redacted>", tool.Title)

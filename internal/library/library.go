@@ -12,11 +12,9 @@ import (
 	"github.com/JacobJNilsson/simple-context/internal/config"
 	"github.com/JacobJNilsson/simple-context/internal/protocol"
 	"github.com/JacobJNilsson/simple-context/internal/router"
+	"github.com/JacobJNilsson/simple-context/internal/secret"
 	"github.com/JacobJNilsson/simple-context/internal/transport"
 )
-
-// errURLMount is the reason Open refuses a mount with a url, because this version opens only stdio mounts.
-var errURLMount = errors.New("a mount with a url is not supported yet")
 
 // KeyError is a failure of Open that one config key caused.
 type KeyError struct {
@@ -39,28 +37,22 @@ type Library struct {
 
 // Open builds the library of cfg. It reads secret references with getenv and writes the stderr of stdio mounts to stderr.
 // It starts no child process, because a stdio mount starts at its first request.
-// It fails when a secret does not resolve, and for a mount with a url, which this version does not open yet.
+// It fails when a mount's secret does not resolve, or when a mount's url gives no client.
 func Open(cfg config.Config, getenv func(string) string, stderr io.Writer) (*Library, error) {
 	lib := &Library{}
 	mounts := make(map[string]protocol.Handler)
-	var secrets []string
+	secrets := heldClientTokens(cfg.Listen.ClientTokens, getenv)
 	for _, m := range cfg.Mounts {
 		if !m.Enabled {
 			continue
 		}
-		if m.URL != "" {
-			_ = lib.Close()
-			return nil, &KeyError{Key: "mounts." + m.Name, Err: errURLMount}
-		}
-		env, values, err := resolveEnv(m, getenv)
+		mount, values, err := lib.openMount(m, getenv, stderr)
 		if err != nil {
 			_ = lib.Close()
 			return nil, err
 		}
 		secrets = append(secrets, values...)
-		client := transport.NewStdioClient(transport.StdioMount{Command: m.Command, Dir: workDir(m), Env: env, Stderr: stderr, Name: m.Name})
-		lib.clients = append(lib.clients, client)
-		mounts[m.Name] = capTimeout(client, m.Timeout)
+		mounts[m.Name] = capTimeout(mount, m.Timeout)
 	}
 	r, err := router.New(cfg.Name, mounts, router.Options{Description: cfg.Description, Secrets: secrets})
 	if err != nil {
@@ -78,6 +70,51 @@ func (l *Library) Close() error {
 		errs = append(errs, client.Close())
 	}
 	return errors.Join(errs...)
+}
+
+// openMount returns the client of m and the secret values that the client holds, for redaction.
+// A stdio client joins lib's clients, so Close stops its child.
+func (l *Library) openMount(m config.Mount, getenv func(string) string, stderr io.Writer) (protocol.Handler, []string, error) {
+	if m.URL != "" {
+		return openURLMount(m, getenv)
+	}
+	env, values, err := resolveEnv(m, getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	client := transport.NewStdioClient(transport.StdioMount{Command: m.Command, Dir: workDir(m), Env: env, Stderr: stderr, Name: m.Name})
+	l.clients = append(l.clients, client)
+	return client, values, nil
+}
+
+// openURLMount returns the HTTP client of m and its resolved token, which is absent when m has no token.
+func openURLMount(m config.Mount, getenv func(string) string) (*transport.HTTPClient, []string, error) {
+	var token string
+	var values []string
+	if !m.Token.IsZero() {
+		resolved, err := m.Token.Resolve(getenv)
+		if err != nil {
+			return nil, nil, &KeyError{Key: "mounts." + m.Name + ".token", Err: err}
+		}
+		token, values = resolved, []string{resolved}
+	}
+	client, err := transport.NewHTTPClient(m.URL, token)
+	if err != nil {
+		return nil, nil, &KeyError{Key: "mounts." + m.Name + ".url", Err: err}
+	}
+	return client, values, nil
+}
+
+// heldClientTokens returns the client tokens that resolve, so the router can redact them.
+// A token that does not resolve holds no value, so it has nothing to redact.
+func heldClientTokens(refs []secret.Ref, getenv func(string) string) []string {
+	var values []string
+	for _, ref := range refs {
+		if value, err := ref.Resolve(getenv); err == nil {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 // resolveEnv returns the env entries of m as KEY=value, in key order, and the resolved values for redaction.
