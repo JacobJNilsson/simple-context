@@ -75,3 +75,29 @@ Config load refuses a value under these rules. Each error names the key and the 
 A `~` at the start of `listen.unix`, `listen.tls_cert`, `listen.tls_key` or a mount's `dir` expands to the user's home folder.
 
 The check that a non-loopback `http` listener has `client_tokens` belongs to `sctx serve`, because only it listens.
+
+## Print the merged config
+
+`sctx config` prints the config that sctx reads after it merges the layers. Add `--home <dir>` before the command to print another home.
+
+```
+$ sctx config
+# Home: /home/you/.sctx
+# Files, lowest first:
+# - /home/you/.sctx/config.d/50-team.toml
+# - /home/you/.sctx/config.toml
+name = "local"
+
+[listen]
+unix = "/home/you/.sctx/sctx.sock"
+
+[mounts.foods]
+command = ["sctx-openfoodfacts", "--region", "se"]
+env.OFF_KEY = <unset>
+
+[mounts.team]
+url = "https://ctx.example.org/sctx"
+token = <set>
+```
+
+A secret prints as `<set>` when its reference resolves, and as `<unset>` when it does not. Use `<unset>` to find a missing environment variable or a key file with the wrong mode. The printout never shows a secret value. The [sctx config section of SPEC.md](../SPEC.md#sctx-config) states each rule of the printout.

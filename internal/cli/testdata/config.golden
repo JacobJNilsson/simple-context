@@ -1,0 +1,12 @@
+# Home: <home>
+# Files, lowest first:
+# - <home>/config.toml
+name = "local"
+
+[mounts.foods]
+command = ["sctx-openfoodfacts", "--region", "se"]
+env.OFF_KEY = <unset>
+
+[mounts.team]
+url = "https://ctx.example.org/sctx"
+token = <set>
