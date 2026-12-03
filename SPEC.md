@@ -77,6 +77,17 @@ One JSON envelope shape serves both transports.
 
 The client reads the envelope whenever the body parses. A non-200 status without a parseable envelope becomes kind `unavailable` with the status text.
 
+### HTTP client and server rules
+
+- The client sends a mount's token as `Authorization: Bearer <token>`, and sends no `Authorization` header to a mount without a token.
+- The client refuses every redirect, so a token never follows a redirect to another host. A redirect becomes kind `unavailable`.
+- The client reads at most 8 MiB of a reply. A larger reply becomes kind `too_large`.
+- The client waits at most the request's timeout, as the request envelope's `timeout_ms` sets it. A late reply becomes kind `timeout`.
+- A 200 reply whose body is not a reply envelope becomes kind `bad_reply`. A failed connection becomes kind `unavailable`.
+- An error message from the client names the URL without its userinfo, query and fragment, because these parts may hold a secret.
+- A `unix` URL names a socket path, such as `unix:///home/you/.sctx/sctx.sock`. The client sends the request to the path `/sctx` over that socket.
+- A server with client tokens accepts a request whose bearer token matches one of them. It compares the token in constant time. A server without client tokens accepts every request.
+
 ### Request envelope
 
 ```json
