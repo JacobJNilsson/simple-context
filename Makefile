@@ -1,6 +1,6 @@
-.PHONY: check fmt-check neutral neutral-test vet lint antislop test install hooks
+.PHONY: check fmt-check neutral neutral-test vet lint antislop test example install hooks
 
-check: fmt-check neutral-test neutral vet lint antislop test
+check: fmt-check neutral-test neutral vet lint antislop test example
 
 # The hook runs after staging, so this target reports unformatted files and never rewrites them.
 fmt-check:
@@ -31,6 +31,10 @@ antislop:
 
 test:
 	go test -race ./...
+
+# The conformance suite runs against the docs example, so the example keeps to the adapter contract.
+example:
+	go run ./cmd/sctx check -- python3 docs/examples/hello_adapter.py
 
 install:
 	go install ./cmd/sctx

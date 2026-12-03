@@ -4,7 +4,7 @@ sctx gives an agent one tree of context libraries. A library serves tools over o
 
 Every call result carries its source URL, its license, its fetch time and the libraries it passed through.
 
-Adapters live in a separate repo (to come). An adapter is a leaf library that wraps one provider API.
+Adapters live in a separate repo (to come). An adapter is a leaf library that wraps one provider API. [docs/adapters.md](docs/adapters.md) states the contract that an adapter follows and how to test an adapter against it.
 
 ## Status
 
