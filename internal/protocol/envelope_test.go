@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// TestCheckRequest checks the envelope rules: version 1, a known op, an id of 1 to 64 bytes, and at most 8 trace entries.
+// TestCheckRequest checks the envelope rules and the params rules: version 1, a known op, an id of 1 to 64 bytes,
+// at most 8 trace entries, a query of at most 1 KiB, a limit of 0 to 100, and valid paths.
 func TestCheckRequest(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -24,6 +25,19 @@ func TestCheckRequest(t *testing.T) {
 		{name: "missing id", req: Request{Version: "1", Op: "search"}, wantKind: KindBadRequest},
 		{name: "id of 65 bytes", req: Request{Version: "1", ID: strings.Repeat("a", 65), Op: "search"}, wantKind: KindBadRequest},
 		{name: "trace of 9", req: Request{Version: "1", ID: "7", Op: "search", Trace: make([]string, 9)}, wantKind: KindTooDeep},
+		{name: "query of 1 KiB", req: search(`{"query":"` + strings.Repeat("a", 1024) + `"}`)},
+		{name: "query of 1 KiB + 1", req: search(`{"query":"` + strings.Repeat("a", 1025) + `"}`), wantKind: KindBadRequest},
+		{name: "limit 0 means the default", req: search(`{"limit":0}`)},
+		{name: "limit 100", req: search(`{"limit":100}`)},
+		{name: "limit 101", req: search(`{"limit":101}`), wantKind: KindBadRequest},
+		{name: "limit -1", req: search(`{"limit":-1}`), wantKind: KindBadRequest},
+		{name: "search in a branch", req: search(`{"in":"team/papers"}`)},
+		{name: "search in a bad path", req: search(`{"in":"Team"}`), wantKind: KindBadRequest},
+		{name: "search params not an object", req: search(`[1]`), wantKind: KindBadRequest},
+		{name: "describe the root", req: Request{Version: "1", ID: "7", Op: "describe", Params: json.RawMessage(`{"path":""}`)}},
+		{name: "describe a bad path", req: Request{Version: "1", ID: "7", Op: "describe", Params: json.RawMessage(`{"path":"a//b"}`)}, wantKind: KindBadRequest},
+		{name: "call a tool", req: Request{Version: "1", ID: "7", Op: "call", Params: json.RawMessage(`{"path":"team/foods/product","args":{"barcode":"1"}}`)}},
+		{name: "call a path of 9 segments", req: Request{Version: "1", ID: "7", Op: "call", Params: json.RawMessage(`{"path":"a/b/c/d/e/f/g/h/i"}`)}, wantKind: KindTooDeep},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -40,6 +54,11 @@ func TestCheckRequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+// search returns a valid search request with params as its JSON params.
+func search(params string) Request {
+	return Request{Version: "1", ID: "7", Op: "search", Params: json.RawMessage(params)}
 }
 
 func TestCheckRequestUnsupportedVersionListsSupportedMajors(t *testing.T) {

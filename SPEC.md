@@ -105,6 +105,7 @@ A library checks the envelope in this order and answers the first rule that the 
 2. An unknown `op` gives `bad_request`.
 3. A missing `id`, or one over 64 bytes, gives `bad_request`.
 4. A `trace` of more than 8 entries gives `too_deep`.
+5. `params` that do not decode into the op's params, a `query` over 1 KiB, a `limit` outside 0 to 100, or a bad path in `in` or `path` give `bad_request`. A path of more than 8 segments gives `too_deep`.
 
 ### Reply envelope
 
@@ -126,6 +127,132 @@ Failure:
 ```
 
 `error.path` is the path that failed, relative to the library that sends the reply. Each library prefixes its mount name to `error.path` on the way up, so the agent sees the full path. `error.supported` lists the supported majors on `unsupported_version`.
+
+### search
+
+Params:
+
+```json
+{"query": "food barcode", "in": "team", "limit": 20}
+```
+
+| Field | Rule |
+|---|---|
+| `query` | At most 1 KiB. Empty lists every tool in the branch. |
+| `in` | A branch path relative to the receiving library. Empty means the whole subtree. It must name a mount, or a mount of a mount. A path that names a tool or nothing fails with `not_found`. |
+| `limit` | 1 to 100. Missing or 0 means 20. |
+
+Result:
+
+```json
+{
+  "hits": [
+    {"id": "team/foods/product", "title": "Food product by barcode", "summary": "Finds name, brand and nutrients of a packaged food.", "score": 0.75}
+  ],
+  "errors": [
+    {"path": "team/papers", "kind": "unavailable", "message": "dial tcp 10.0.0.4:443: connection refused"}
+  ],
+  "truncated": false
+}
+```
+
+- A hit is always a tool, never a library.
+- `id` is the full path from the receiving library.
+- `score` is in 0 to 1 and set by the receiving library. A leaf may omit it.
+- `errors` lists each branch that did not answer. The reply is still `ok: true`. A search fails as a whole only when its own params are bad or `in` does not resolve.
+- `truncated` is true when the merge dropped hits to keep to `limit`.
+
+### describe
+
+Params:
+
+```json
+{"path": "team/foods/product"}
+```
+
+An empty `path` describes the receiving library. A path that names a mount describes that library.
+
+Result for a tool:
+
+```json
+{
+  "kind": "tool",
+  "id": "team/foods/product",
+  "title": "Food product by barcode",
+  "summary": "Finds name, brand and nutrients of a packaged food.",
+  "description": "Looks up one product by its EAN-13 barcode. Returns the name, brand, ingredients and nutrients per 100 g.",
+  "input_schema": {"type": "object", "properties": {"barcode": {"type": "string"}}, "required": ["barcode"]},
+  "source": {"url": "https://world.openfoodfacts.org", "license": "ODbL-1.0"},
+  "via": ["openfoodfacts", "team-library", "local"]
+}
+```
+
+`input_schema` is a JSON Schema object whose top-level `type` is `object`. `source.url` and `source.license` describe the provider. `fetched_at` is absent here.
+
+**Via on describe.** A tool describe carries `via` with the same rule as a call result. The leaf sends `via: ["<its name>"]`. Each library on the way appends its own `name`, the receiving root included. A library describe carries no `via`, and no router adds one.
+
+**Check of a tool describe.** A router checks each tool describe reply from a mount before it adds its hop. The reply becomes an error of kind `bad_reply`, with the mount's path, when any of these holds:
+
+- `source.url` is missing or is not an `http` or `https` URL.
+- `source.license` is missing or is not an SPDX id, an `https` URL or `unknown`.
+- `input_schema` is missing, is over 64 KiB, or is not a JSON object whose `type` is `object`.
+- `via` is missing or empty.
+
+The router never starts a missing `via` with its own name, because then the result would hide which leaf answered. A library describe reply is checked only for `kind`, a `name` that is a segment, and valid child names.
+
+Result for a library:
+
+```json
+{
+  "kind": "library",
+  "id": "team",
+  "name": "team-library",
+  "protocol": "1",
+  "description": "Shared data sources of the team.",
+  "children": [
+    {"name": "foods", "kind": "library"},
+    {"name": "weather", "kind": "tool", "title": "Weather forecast"}
+  ]
+}
+```
+
+`children` lists direct children only. It never fans out. `name` is the library's own config name, and no router changes it.
+
+**Id rewrite.** `id` in a describe result is the path from the receiving library. A leaf sends its tool's single segment as `id`, and `""` or no `id` for itself. A router that forwards a describe to a mount prefixes the mount name to the reply's `id`, for a tool and for a library. A library's empty `id` becomes the mount name. So `describe team` above shows `id` `team` and the library's own `name` `team-library`.
+
+### call
+
+Params:
+
+```json
+{"path": "team/foods/product", "args": {"barcode": "7310865004703"}}
+```
+
+`args` is a JSON object, or missing for an empty object.
+
+Result:
+
+```json
+{
+  "content": {"name": "Havregryn", "brand": "Kungsörnen"},
+  "source": {
+    "url": "https://world.openfoodfacts.org/api/v2/product/7310865004703",
+    "license": "ODbL-1.0",
+    "fetched_at": "2026-12-03T10:15:00Z"
+  },
+  "via": ["openfoodfacts", "team-library", "local"]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `content` | Any JSON value. Text is a JSON string. |
+| `source.url` | The URL the data came from. Required. An `https` or `http` URL. |
+| `source.license` | An SPDX license id such as `ODbL-1.0`, an `https` URL of the terms, or the literal `unknown`. Required. |
+| `source.fetched_at` | RFC 3339 UTC time of the fetch from the provider. Required. |
+| `via` | Library names, leaf first. The leaf writes its own name. Each library on the way appends its own `name`. |
+
+A router checks each call reply from a mount. A reply without `source.url`, a valid `source.license`, a parseable `source.fetched_at`, or a non-empty `via` becomes an error of kind `bad_reply` with the mount's path. This keeps decision 8 true for every result that reaches an agent.
 
 ### Error kinds
 
@@ -175,6 +302,18 @@ A client treats an unknown kind as `internal`. New kinds are an additive change.
 | Forwarding margin | 200 ms |
 
 A `timeout_ms` over 300 s counts as 300 s. The router sets each forwarded request's `timeout_ms` to the remaining time minus the 200 ms margin. With less than 200 ms left, it answers `timeout` without forwarding. A mount's own `timeout` in config caps that value further.
+
+## Ids and paths
+
+- A **segment** matches `^[a-z0-9][a-z0-9_-]{0,47}$`. Lower case only, so two ids never differ only in case.
+- A **path** is one to 8 segments joined by `/`, at most 256 bytes. No leading, trailing or double `/`.
+- A **library name** (the config `name`, and the `name` in `describe`) is a segment.
+- A library's own tools have one segment each. A mounted library's tools appear as `<mount name>/<its ids>`.
+- The sctx binary serves no own tools in version 1. Its children are its mounts.
+- **Clash rule.** In one library, the names of its own tools and its mounts form one set. A name appears once. sctx config refuses two mounts with one name, which TOML already prevents in one file and the merge folds across layers. For a third-party library that mixes tools and mounts, a duplicate name in `describe` children fails `sctx check`. A router that sees a duplicate takes the first and ignores the rest.
+- **Depth.** A path has at most 8 segments, and a trace has at most 8 entries. A request over either limit fails with `too_deep`.
+- **Loop detection.** Each sctx process makes a random 64-bit instance id at start, as 16 hex characters. A router that finds its own instance id in `trace` answers `loop`. It appends its id before it forwards. A library that mounts itself directly, or through another library, gets `loop` on the second visit. Search shows it as a branch error and does not recurse. Instance ids are random, so two libraries with the same name never give a false loop.
+- Adapters are leaves and never forward, so they need no trace handling.
 
 ## Commands
 
