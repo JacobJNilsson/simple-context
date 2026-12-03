@@ -23,6 +23,7 @@ For example, `config.d/50-team.toml` can add a shared mount, and `config.toml` c
 # ~/.sctx/config.d/50-team.toml
 [mounts.team]
 url = "https://ctx.example.org/sctx"
+token = "env:SCTX_TEAM_TOKEN"
 ```
 
 ```toml
@@ -30,3 +31,47 @@ url = "https://ctx.example.org/sctx"
 [mounts.team]
 enabled = false
 ```
+
+## Keys
+
+```toml
+# ~/.sctx/config.toml
+name = "local"                          # a segment, shown in via
+description = "The operator's root library."  # optional, shown by describe
+
+[listen]
+unix = "~/.sctx/sctx.sock"              # optional, never asks for a token
+http = "0.0.0.0:7410"                   # optional, a loopback address never asks for a token
+client_tokens = ["file:~/.sctx/clients/agent-box.token", "env:SCTX_CLIENT_TOKEN"]
+                                        # used only by an http listener on a non-loopback address
+tls_cert = "~/.sctx/tls/cert.pem"       # optional, both or neither
+tls_key = "~/.sctx/tls/key.pem"
+
+[mounts.team]
+url = "https://ctx.example.org/sctx"    # http, https or unix scheme
+token = "env:SCTX_TEAM_TOKEN"           # optional secret reference
+timeout = "30s"                         # optional cap on forwarded timeouts
+
+[mounts.foods]
+command = ["sctx-openfoodfacts", "--region", "se"]
+dir = "~/adapters"                      # optional working folder
+env = { OFF_USER_AGENT = "env:OFF_USER_AGENT", OFF_KEY = "file:~/.sctx/keys/off" }
+enabled = true                          # optional, false lets a later layer turn a mount off
+```
+
+Config never holds a secret value. A `token`, each `client_tokens` entry and each `env` value is a secret reference: `env:NAME` or `file:PATH`. The [Secrets section of SPEC.md](../SPEC.md#secrets) states how a reference resolves.
+
+Config load refuses a value under these rules. Each error names the key and the last file that set it.
+
+- `name` and every mount name are segments: `^[a-z0-9][a-z0-9_-]{0,47}$`.
+- A mount sets exactly one of `url` and `command`. `command` is a non-empty list.
+- `url` has the scheme `http`, `https` or `unix`. An `http` or `https` URL names a host, and a `unix` URL names a socket path.
+- `token` on an `http` URL needs a loopback host: `localhost`, an address in `127.0.0.0/8`, or `::1`. Use `https` or a `unix` URL for any other host.
+- `token`, each `client_tokens` entry and each `env` value are secret references.
+- `timeout` is a duration above 0.
+- A library has at most 64 mounts. The count includes mounts that are turned off.
+- `tls_cert` and `tls_key` come together.
+
+A `~` at the start of `listen.unix`, `listen.tls_cert`, `listen.tls_key` or a mount's `dir` expands to the user's home folder.
+
+The check that a non-loopback `http` listener has `client_tokens` belongs to `sctx serve`, because only it listens.

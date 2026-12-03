@@ -356,7 +356,7 @@ Redaction replaces each secret value in a text with `<redacted>`. It replaces th
 
 ## Config
 
-[docs/configuration.md](docs/configuration.md) shows the home and its layers with an example.
+[docs/configuration.md](docs/configuration.md) shows each key with an example.
 
 ### Files and layers
 
@@ -365,4 +365,36 @@ Redaction replaces each secret value in a text with `<redacted>`. It replaces th
 - sctx skips files in `config.d/` that do not end in `.toml`. A file that does not parse is an error that names it. An unknown key is an error that names the key and the file.
 - A missing home or missing files give the defaults: `name = "local"`, no listeners and no mounts.
 - sctx writes no file in the home. The only file it creates is the Unix socket of `sctx serve`.
-- The library's `name` is a segment, and `local` by default. Config load refuses any other `name` with an error that names the key and the last file that set it.
+
+### Keys
+
+| Key | Value |
+|---|---|
+| `name` | The library's name, a segment. It is shown in `via` and by `describe`. The default is `local`. |
+| `description` | Optional text that `describe` shows. |
+| `listen.unix` | Optional path of a Unix socket. It never asks for a token. |
+| `listen.http` | Optional host and port. A loopback address never asks for a token. |
+| `listen.client_tokens` | A list of secret references. Only an `http` listener on a non-loopback address uses them. |
+| `listen.tls_cert`, `listen.tls_key` | Optional paths of the TLS certificate and key, both or neither. |
+| `mounts.<name>.url` | The endpoint of a remote mount, with the scheme `http`, `https` or `unix`. |
+| `mounts.<name>.command` | The program and arguments of a stdio mount. |
+| `mounts.<name>.token` | Optional secret reference, sent to the mount as a bearer token. |
+| `mounts.<name>.timeout` | Optional cap on the timeout of each forwarded request, such as `30s`. |
+| `mounts.<name>.dir` | Optional working folder of a stdio mount. |
+| `mounts.<name>.env` | Optional table that maps a variable name of a stdio mount to a secret reference. |
+| `mounts.<name>.enabled` | Optional, `true` by default. `false` lets a later layer turn a mount off. |
+
+Config load refuses a value under these rules. Each error names the key and the last file that set it.
+
+- `name` and every mount name are segments.
+- A mount sets exactly one of `url` and `command`. `command` is a non-empty list.
+- `url` has the scheme `http`, `https` or `unix`. An `http` or `https` URL names a host, and a `unix` URL names a socket path.
+- `token` on an `http` URL needs a loopback host: `localhost`, an address in `127.0.0.0/8`, or `::1`.
+- `token`, each `client_tokens` entry and each `env` value are secret references.
+- `timeout` is a duration above 0.
+- A library has at most 64 mounts. The count includes mounts that are turned off.
+- `tls_cert` and `tls_key` come together.
+
+A `~` at the start of `listen.unix`, `listen.tls_cert`, `listen.tls_key` or a mount's `dir` expands to the user's home folder.
+
+The check that a non-loopback `http` listener has `client_tokens` belongs to `sctx serve`, because only it listens.
