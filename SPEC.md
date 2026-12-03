@@ -55,6 +55,127 @@ These questions are settled for now:
 6. The name of the adapters repo is not decided yet.
 7. Every client token reaches the whole subtree of the library.
 
+## Protocol
+
+### Transport and framing
+
+One JSON envelope shape serves both transports.
+
+- **HTTP.** The client sends `POST <mount url>` with `Content-Type: application/json` and one request envelope as the body. The server answers with one reply envelope. `sctx serve` serves the endpoint at the path `/sctx`. A mount's `url` names the full endpoint, such as `https://ctx.example.org/sctx`, so a reverse proxy can map it anywhere.
+- **Unix socket.** A mount `url` of `unix:///home/you/.sctx/sctx.sock` sends the same HTTP request over the socket, to the path `/sctx`.
+- **stdio.** The library starts the mount's command. Each request is one line of JSON on the child's stdin. Each reply is one line of JSON on the child's stdout. Lines end with `\n`. The child writes logs only to stderr. The child exits when its stdin closes. A client may send several requests before the first reply. A child may answer in any order, and the `id` matches a reply to its request. A child that answers one request at a time is valid.
+
+### HTTP status codes
+
+| Case | Status | Body |
+|---|---|---|
+| Any well-formed request, success or protocol error | 200 | Reply envelope |
+| Missing or wrong bearer token | 401 | Reply envelope, kind `unauthorized` |
+| Body over the request limit | 413 | Reply envelope, kind `too_large` |
+| Body is not a JSON envelope | 400 | Reply envelope, kind `bad_request`, id `""` |
+| Method other than POST | 405 | Reply envelope, kind `bad_request` |
+
+The client reads the envelope whenever the body parses. A non-200 status without a parseable envelope becomes kind `unavailable` with the status text.
+
+### Request envelope
+
+```json
+{
+  "sctx": "1",
+  "id": "7",
+  "op": "search",
+  "trace": ["5f1c9a0e7b2d4c11"],
+  "timeout_ms": 9800,
+  "params": {}
+}
+```
+
+| Field | Type | Rule |
+|---|---|---|
+| `sctx` | string | The protocol major version. Version 1 is `"1"`. Required. |
+| `id` | string | Chosen by the sender, at most 64 bytes. The reply echoes it. Required. |
+| `op` | string | `search`, `describe` or `call`. Required. |
+| `trace` | array of strings | The instance ids of the libraries that forwarded this request, oldest first. Empty or missing from an agent. |
+| `timeout_ms` | integer | The time the sender waits for the reply. Missing or 0 means the default of the op. |
+| `params` | object | The op's parameters. |
+
+A library checks the envelope in this order and answers the first rule that the request breaks:
+
+1. A `sctx` other than `"1"` gives `unsupported_version`.
+2. An unknown `op` gives `bad_request`.
+3. A missing `id`, or one over 64 bytes, gives `bad_request`.
+4. A `trace` of more than 8 entries gives `too_deep`.
+
+### Reply envelope
+
+Success:
+
+```json
+{"sctx": "1", "id": "7", "ok": true, "result": {}}
+```
+
+Failure:
+
+```json
+{
+  "sctx": "1",
+  "id": "7",
+  "ok": false,
+  "error": {"kind": "not_found", "message": "no tool or mount named \"food\"", "path": "team/food"}
+}
+```
+
+`error.path` is the path that failed, relative to the library that sends the reply. Each library prefixes its mount name to `error.path` on the way up, so the agent sees the full path. `error.supported` lists the supported majors on `unsupported_version`.
+
+### Error kinds
+
+| Kind | Meaning | Retry helps |
+|---|---|---|
+| `bad_request` | The request breaks a rule: unknown op, bad params, a bad path, a bad id. | No |
+| `not_found` | No tool or mount has this path. | No |
+| `unsupported_version` | The envelope's `sctx` is a major the library does not speak. | No |
+| `unauthorized` | The bearer token is missing or wrong. | No |
+| `too_large` | A request or a reply is over its size limit. | No |
+| `too_deep` | The trace or the path is over the depth limit. | No |
+| `loop` | The library found its own instance id in the trace. | No |
+| `timeout` | The deadline passed before the reply. | Yes |
+| `unavailable` | A mount cannot be reached, or its process is down. | Yes |
+| `bad_reply` | A mount answered with a reply that breaks the protocol. | No |
+| `upstream` | An adapter's provider API failed. Adapters use it. | Yes |
+| `internal` | A bug in the library. | No |
+
+A client treats an unknown kind as `internal`. New kinds are an additive change.
+
+### Versioning
+
+- The envelope carries the major version as `sctx: "1"`. `describe` with an empty path reports `protocol: "1"`.
+- A receiver ignores unknown fields. A new optional field or a new error kind keeps major 1.
+- A change that breaks a version 1 reader becomes major 2.
+- A library that gets a major it does not speak answers `unsupported_version` with `supported: ["1"]`. It answers in the version 1 envelope.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| Request size | 1 MiB |
+| Reply size | 8 MiB |
+| Request id | 64 bytes |
+| Query | 1 KiB |
+| Search limit | 1 to 100, default 20 |
+| Title | 100 runes |
+| Summary | 300 runes |
+| Description | 16 KiB, cut with "…" |
+| Input schema | 64 KiB, a larger one gives `bad_reply` |
+| Error message | 300 runes |
+| Path depth | 8 segments |
+| Trace length | 8 entries, a longer one gives `too_deep` |
+| Mounts per library | 64 |
+| Default timeout | search 10 s, describe 10 s, call 60 s |
+| Maximum timeout | 300 s |
+| Forwarding margin | 200 ms |
+
+A `timeout_ms` over 300 s counts as 300 s. The router sets each forwarded request's `timeout_ms` to the remaining time minus the 200 ms margin. With less than 200 ms left, it answers `timeout` without forwarding. A mount's own `timeout` in config caps that value further.
+
 ## Commands
 
 The `sctx` binary runs one command and exits with one of these codes: 0 on success, and 2 on misuse.
