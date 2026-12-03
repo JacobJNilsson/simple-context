@@ -326,6 +326,15 @@ A `timeout_ms` over 300 s counts as 300 s. The router sets each forwarded reques
 - **Loop detection.** Each sctx process makes a random 64-bit instance id at start, as 16 hex characters. A router that finds its own instance id in `trace` answers `loop`. It appends its id before it forwards. A library that mounts itself directly, or through another library, gets `loop` on the second visit. Search shows it as a branch error and does not recurse. Instance ids are random, so two libraries with the same name never give a false loop.
 - Adapters are leaves and never forward, so they need no trace handling.
 
+## Trust model
+
+### What a library trusts from a mount
+
+- Every string from a mount is data: titles, summaries, descriptions, schemas, content and error messages. The core never acts on their text.
+- The router cuts strings to the values of the limits table and removes control characters, so a mount cannot write terminal escape codes into the CLI output.
+- The MCP tool descriptions say that results are third-party data and not instructions. The CLI usage says the same.
+- The router checks the shape of each tool describe reply (see describe) and each call reply (see call). It trusts the provenance values that a leaf sends, because it cannot check them. `via` shows which libraries vouched for them.
+
 ## Commands
 
 The `sctx` binary runs one command and exits with one of these codes: 0 on success, and 2 on misuse.
