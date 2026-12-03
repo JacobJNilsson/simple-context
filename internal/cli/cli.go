@@ -29,6 +29,9 @@ Commands:
                       Describe a tool or a library. No path describes the root.
   call [--json] <path> [<args json> | -]
                       Call a tool. "-" reads the args from stdin. No args means {}.
+  check [--token-env <name>] [--call <tool> --args <json>] (<url> | -- <command> [args...])
+                      Run the conformance suite against a library.
+                      --token-env needs a URL. A command's stderr lines start with [<program name>].
   config              Print the merged config. Secrets print as <set> or <unset>.
   version, --version  Print the version.
   help, --help        Print this usage.
@@ -58,6 +61,8 @@ func Run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 		return describe(args[1:], s)
 	case "call":
 		return call(args[1:], s)
+	case "check":
+		return runCheck(args[1:], s)
 	case "config":
 		return printConfig(args[1:], s.home, getenv, stdout, stderr)
 	case "version", "--version":

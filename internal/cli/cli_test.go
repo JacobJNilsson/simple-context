@@ -32,6 +32,9 @@ Commands:
                       Describe a tool or a library. No path describes the root.
   call [--json] <path> [<args json> | -]
                       Call a tool. "-" reads the args from stdin. No args means {}.
+  check [--token-env <name>] [--call <tool> --args <json>] (<url> | -- <command> [args...])
+                      Run the conformance suite against a library.
+                      --token-env needs a URL. A command's stderr lines start with [<program name>].
   config              Print the merged config. Secrets print as <set> or <unset>.
   version, --version  Print the version.
   help, --help        Print this usage.

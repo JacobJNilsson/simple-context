@@ -399,6 +399,30 @@ The conformance suite checks that a library keeps the adapter contract. It runs 
 
 The suite skips `pipelining` for a target that is not a stdio command. It skips `call` when no tool to call is given. A check that reads the root reply fails when `describe-root` fails.
 
+### sctx check
+
+`sctx check` runs the suite against one target and reads no config.
+
+- A URL target is an `http`, `https` or `unix` URL of a protocol endpoint. `--token-env <name>` sends the value of that variable as the bearer token. sctx check sends no other token.
+- A command target follows `--`. sctx check starts it as a stdio child with the rules of a stdio mount, and runs `pipelining` against it. The child's stderr lines go to stderr with the prefix `[<program name>] `, where the program name is the base name of the command's first word. `--token-env` with a command target is misuse, because a stdio child never gets a token.
+- `--call <tool>` runs the `call` check against that tool. `--args <json>` gives its args, and no `--args` sends none.
+
+Each check prints `ok   <name>` or `FAIL <name>: <reason>` on stdout, in suite order. Any failed check exits 1. These are misuse and exit 2: no target or two targets, `--args` without `--call`, `--args` that are not valid JSON, and `--token-env` with a command target.
+
+```
+$ sctx check --call echo --args '{"text":"hi"}' -- ./hello_adapter.py
+ok   describe-root
+ok   children
+ok   search-all
+ok   describe-tools
+ok   not-found
+ok   unknown-op
+ok   unknown-version
+ok   unknown-fields
+ok   pipelining
+ok   call
+```
+
 ## Commands
 
 The `sctx` binary runs one command and exits with one of these codes: 0 on success, 1 on an error, and 2 on misuse.
@@ -410,6 +434,7 @@ The global flag `--home <dir>`, or `--home=<dir>`, comes before the command. It 
 | `sctx search [--in <path>] [--limit <n>] [--json] <query words...>` | Search the tree, or the branch at `--in`. The query is the words joined by spaces. Text mode asks for 10 hits when `--limit` is not set. `--json` leaves the default limit to the library. A search with branch errors exits 0. |
 | `sctx describe [--json] [<path>]` | Describe a tool or a library. No path describes the root. |
 | `sctx call [--json] <path> [<args json> \| -]` | Call a tool. `-` reads the args from stdin. No args means `{}`. Args that are not valid JSON are misuse. |
+| `sctx check [--token-env <name>] [--call <tool> --args <json>] (<url> \| -- <command> [args...])` | Run the conformance suite against a library, as the [sctx check section](#sctx-check) states. |
 | `sctx config` | Print the merged config on stdout, as the [sctx config section](#sctx-config) states. It takes no arguments. A config that does not load prints `sctx: <error>` on stderr and exits 1. |
 | `sctx version`, `sctx --version` | Print the version on stdout. A plain build prints `dev`. A release build prints its release version. |
 | `sctx help`, `sctx --help` | Print the usage on stdout. |
