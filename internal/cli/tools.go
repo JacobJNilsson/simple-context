@@ -12,18 +12,13 @@ import (
 
 	"github.com/JacobJNilsson/simple-context/internal/config"
 	"github.com/JacobJNilsson/simple-context/internal/library"
+	"github.com/JacobJNilsson/simple-context/internal/mcp"
 	"github.com/JacobJNilsson/simple-context/internal/protocol"
 	"github.com/JacobJNilsson/simple-context/internal/render"
 )
 
-// maxCallOutput is the most content bytes that call prints in text mode, so one large result cannot flood an agent's context.
-const maxCallOutput = 64 << 10
-
 // textSearchLimit is the default limit of search in text mode, which keeps the hit list short for an agent's context.
 const textSearchLimit = 10
-
-// searchSummaryRunes is the most summary runes that one hit line of search prints, so each hit stays one short line.
-const searchSummaryRunes = 120
 
 // streams holds what a command reads and writes besides its arguments.
 type streams struct {
@@ -48,7 +43,7 @@ func search(args []string, s streams) int {
 		params.Limit = textSearchLimit
 	}
 	return exchange(s, protocol.OpSearch, params, *asJSON, func(w io.Writer, r protocol.SearchResult) {
-		render.Search(w, r, searchSummaryRunes)
+		render.Search(w, r, render.SearchSummaryRunes)
 	})
 }
 
@@ -84,8 +79,27 @@ func call(args []string, s streams) int {
 		return misuse(s.stderr, "the args are not valid JSON")
 	}
 	return exchange(s, protocol.OpCall, params, *asJSON, func(w io.Writer, r protocol.CallResult) {
-		render.Call(w, r, maxCallOutput)
+		render.Call(w, r, render.CallOutputBytes)
 	})
+}
+
+// serveMCP runs sctx mcp: it serves the root library as three MCP tools on stdin and stdout until stdin ends.
+func serveMCP(args []string, s streams, version string) int {
+	if len(args) > 0 {
+		return misuse(s.stderr, "mcp takes no arguments")
+	}
+	lib, err := root(s.home, s.getenv, s.stderr)
+	if err != nil {
+		_, _ = fmt.Fprintf(s.stderr, "sctx: %v\n", err)
+		return exitError
+	}
+	// The exit errors of stdio children are not the command's result, so Close's error is dropped.
+	defer func() { _ = lib.Close() }()
+	if err := mcp.Serve(context.Background(), lib.Handler, s.stdin, s.stdout, version); err != nil {
+		_, _ = fmt.Fprintf(s.stderr, "sctx: %v\n", err)
+		return exitError
+	}
+	return exitOK
 }
 
 // toolFlags returns the flag set of describe or call, and the value of its --json flag.

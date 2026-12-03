@@ -32,6 +32,7 @@ Commands:
                       Describe a tool or a library. No path describes the root.
   call [--json] <path> [<args json> | -]
                       Call a tool. "-" reads the args from stdin. No args means {}.
+  mcp                 Serve search, describe and call as MCP tools on stdin and stdout.
   check [--token-env <name>] [--call <tool> --args <json>] (<url> | -- <command> [args...])
                       Run the conformance suite against a library.
                       --token-env needs a URL. A command's stderr lines start with [<program name>].
@@ -165,6 +166,19 @@ func TestRun(t *testing.T) {
 			args:       []string{"call", "foods/echo", "{text"},
 			wantCode:   2,
 			wantStderr: "sctx: the args are not valid JSON\n" + wantUsage,
+		},
+		{
+			name:  "mcp serves the tools of the configured library on stdin and stdout",
+			args:  []string{"--home", home, "mcp"},
+			stdin: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"describe","arguments":{"path":""}}}` + "\n",
+			wantStdout: `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":` +
+				`"library local, protocol 1\nfoods/    library\n"}],"isError":false}}` + "\n",
+		},
+		{
+			name:       "an argument after mcp is misuse",
+			args:       []string{"mcp", "extra"},
+			wantCode:   2,
+			wantStderr: "sctx: mcp takes no arguments\n" + wantUsage,
 		},
 	}
 	for _, tc := range cases {
