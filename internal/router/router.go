@@ -78,3 +78,32 @@ func (r *Router) forward(ctx context.Context, req protocol.Request, mount protoc
 	forwarded.TimeoutMS = req.TimeoutMS
 	return mount.Handle(ctx, forwarded)
 }
+
+// addHop returns via with the router's name appended, as the hop of each tool describe and call result.
+func (r *Router) addHop(via []string) []string {
+	return append(slices.Clone(via), r.name)
+}
+
+// prefixError returns err from the mount named mount, with its path made relative to the router and its message cleaned.
+func prefixError(mount string, err *protocol.Error) *protocol.Error {
+	if err == nil {
+		return badReply(mount, "the reply is not ok and holds no error")
+	}
+	prefixed := *err
+	prefixed.Path = join(mount, err.Path)
+	prefixed.Message = protocol.Clean(err.Message, protocol.MaxErrorMessageRunes)
+	return &prefixed
+}
+
+// badReply returns the bad_reply error for a reply from the mount named mount.
+func badReply(mount, message string) *protocol.Error {
+	return &protocol.Error{Kind: protocol.KindBadReply, Message: message, Path: mount}
+}
+
+// join returns the path of id below the mount named mount, which is the mount itself when id is empty.
+func join(mount, id string) string {
+	if id == "" {
+		return mount
+	}
+	return mount + "/" + id
+}
