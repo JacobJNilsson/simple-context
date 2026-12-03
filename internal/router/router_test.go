@@ -14,14 +14,15 @@ import (
 // newFixture builds the tree of section 10 of the plan and returns its root.
 // Router lib-root mounts a, which is router lib-a, which mounts b, which is router lib-b.
 // Router lib-b mounts c, which is the fake leaf leaf-c with the tool "tool".
-// The describe tests send their requests to the root.
+// The describe and call tests send their requests to the root.
 func newFixture(t *testing.T) *Router {
 	t.Helper()
 	leaf := fakeleaf.Leaf{Name: "leaf-c", Tools: []fakeleaf.Tool{{
 		Name:    "tool",
 		Title:   "Tool",
 		Summary: "Does one thing.",
-		Source:  protocol.Source{URL: "https://example.org", License: "CC0-1.0"},
+		Content: json.RawMessage(`{"answer":42}`),
+		Source:  protocol.Source{URL: "https://example.org", License: "CC0-1.0", FetchedAt: "2026-12-03T10:15:00Z"},
 	}}}
 	libB := newRouter(t, "lib-b", map[string]protocol.Handler{"c": leaf}, Options{})
 	libA := newRouter(t, "lib-a", map[string]protocol.Handler{"b": libB}, Options{})
@@ -38,14 +39,26 @@ func newRouter(t *testing.T, name string, mounts map[string]protocol.Handler, op
 	return r
 }
 
-// describeRequest returns a describe request of path, as an agent sends it.
-func describeRequest(t *testing.T, path string) protocol.Request {
+// pathRequest returns a request of op whose only param is path, as an agent sends a describe or a call without args.
+func pathRequest(t *testing.T, op, path string) protocol.Request {
 	t.Helper()
-	req, err := protocol.NewRequest(protocol.OpDescribe, protocol.DescribeParams{Path: path})
+	req, err := protocol.NewRequest(op, map[string]string{"path": path})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return req
+}
+
+// describeRequest returns a describe request of path.
+func describeRequest(t *testing.T, path string) protocol.Request {
+	t.Helper()
+	return pathRequest(t, protocol.OpDescribe, path)
+}
+
+// callRequest returns a call request of path with empty args.
+func callRequest(t *testing.T, path string) protocol.Request {
+	t.Helper()
+	return pathRequest(t, protocol.OpCall, path)
 }
 
 // replyError returns the error of reply, or fails the test when the reply is OK.
@@ -240,79 +253,72 @@ func TestDescribeCleansStrings(t *testing.T) {
 	}
 }
 
-// TestDescribeReplyThatBreaksProtocolIsBadReply checks that a describe reply from a mount that breaks a rule of SPEC 3.6
+// TestReplyThatBreaksProtocolIsBadReply checks that a describe or call reply from a mount that breaks a rule of SPEC 3.6 or 3.7
 // becomes bad_reply with the mount's path.
-func TestDescribeReplyThatBreaksProtocolIsBadReply(t *testing.T) {
+func TestReplyThatBreaksProtocolIsBadReply(t *testing.T) {
 	source := `"source":{"url":"https://example.org","license":"CC0-1.0"}`
-	tests := []struct {
-		name  string
-		mount protocol.Handler
-	}{
-		{
-			name:  "no via",
-			mount: rawMount(`{"kind":"tool","id":"t","input_schema":{"type":"object"},` + source + `}`),
-		},
-		{
-			name: "license MIT license",
-			mount: fakeleaf.Leaf{Name: "leaf", BadSource: true, Tools: []fakeleaf.Tool{{
+	// mounts maps each op to the mounts whose replies to it break a rule, keyed by the rule they break.
+	mounts := map[string]map[string]protocol.Handler{
+		protocol.OpDescribe: {
+			"no via": rawMount(`{"kind":"tool","id":"t","input_schema":{"type":"object"},` + source + `}`),
+			"license MIT license": fakeleaf.Leaf{Name: "leaf", BadSource: true, Tools: []fakeleaf.Tool{{
 				Name: "t", Source: protocol.Source{URL: "https://example.org", License: "CC0-1.0"},
 			}}},
-		},
-		{
-			name:  "input schema of type array",
-			mount: rawMount(`{"kind":"tool","id":"t","input_schema":{"type":"array"},` + source + `,"via":["leaf"]}`),
-		},
-		{
-			name:  "library name that is not a segment",
-			mount: rawMount(`{"kind":"library","name":"Lib","protocol":"1"}`),
-		},
-		{
-			name:  "library child name that is not a segment",
-			mount: rawMount(`{"kind":"library","name":"lib","protocol":"1","children":[{"name":"A/b","kind":"tool"}]}`),
-		},
-		{
-			name:  "kind that is neither tool nor library",
-			mount: rawMount(`{"kind":"folder","name":"lib"}`),
-		},
-		{
-			name: "not ok without an error",
-			mount: protocol.HandlerFunc(func(_ context.Context, req protocol.Request) protocol.Reply {
+			"input schema of type array":            rawMount(`{"kind":"tool","id":"t","input_schema":{"type":"array"},` + source + `,"via":["leaf"]}`),
+			"library name that is not a segment":    rawMount(`{"kind":"library","name":"Lib","protocol":"1"}`),
+			"library child that is not a segment":   rawMount(`{"kind":"library","name":"lib","protocol":"1","children":[{"name":"A/b","kind":"tool"}]}`),
+			"kind that is neither tool nor library": rawMount(`{"kind":"folder","name":"lib"}`),
+			"not ok without an error": protocol.HandlerFunc(func(_ context.Context, req protocol.Request) protocol.Reply {
 				return protocol.Reply{Version: protocol.Version, ID: req.ID, OK: false}
 			}),
 		},
+		protocol.OpCall: {
+			"no fetched_at":                   rawMount(`{"content":1,` + source + `,"via":["leaf"]}`),
+			"fetched_at that is not RFC 3339": rawMount(`{"content":1,"source":{"url":"https://example.org","license":"CC0-1.0","fetched_at":"today"},"via":["leaf"]}`),
+			"no source url":                   rawMount(`{"content":1,"source":{"license":"CC0-1.0","fetched_at":"2026-12-03T10:15:00Z"},"via":["leaf"]}`),
+			"license MIT license":             rawMount(`{"content":1,"source":{"url":"https://example.org","license":"MIT license","fetched_at":"2026-12-03T10:15:00Z"},"via":["leaf"]}`),
+			"no via":                          rawMount(`{"content":1,"source":{"url":"https://example.org","license":"CC0-1.0","fetched_at":"2026-12-03T10:15:00Z"}}`),
+			"result that is not an object":    rawMount(`[1]`),
+		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := newRouter(t, "root", map[string]protocol.Handler{"x": tt.mount}, Options{})
+	for op, byRule := range mounts {
+		for rule, mount := range byRule {
+			t.Run(op+" with "+rule, func(t *testing.T) {
+				r := newRouter(t, "root", map[string]protocol.Handler{"x": mount}, Options{})
 
-			got := replyError(t, r.Handle(context.Background(), describeRequest(t, "x/t")))
+				got := replyError(t, r.Handle(context.Background(), pathRequest(t, op, "x/t")))
 
-			if got.Kind != protocol.KindBadReply || got.Path != "x" {
-				t.Errorf("error = %+v, want kind bad_reply and path x", got)
-			}
-		})
+				if got.Kind != protocol.KindBadReply || got.Path != "x" {
+					t.Errorf("error = %+v, want kind bad_reply and path x", got)
+				}
+			})
+		}
 	}
 }
 
-// TestDescribeErrorPathIsFromTheRoot checks that an error's path is the full path from the library that got the request.
-func TestDescribeErrorPathIsFromTheRoot(t *testing.T) {
+// TestErrorPathIsFromTheRoot checks that an error's path is the full path from the library that got the request.
+func TestErrorPathIsFromTheRoot(t *testing.T) {
 	tests := []struct {
 		name     string
+		op       string
 		path     string
 		wantKind protocol.Kind
 		wantPath string
 	}{
-		{name: "missing mount", path: "x/tool", wantKind: protocol.KindNotFound, wantPath: "x"},
-		{name: "missing tool in the leaf", path: "a/b/c/zz", wantKind: protocol.KindNotFound, wantPath: "a/b/c/zz"},
+		{name: "describe of a missing mount", op: protocol.OpDescribe, path: "x/tool", wantKind: protocol.KindNotFound, wantPath: "x"},
+		{name: "describe of a missing tool in the leaf", op: protocol.OpDescribe, path: "a/b/c/zz", wantKind: protocol.KindNotFound, wantPath: "a/b/c/zz"},
+		{name: "call of a missing mount", op: protocol.OpCall, path: "x/y", wantKind: protocol.KindNotFound, wantPath: "x"},
+		{name: "call of a missing tool in the leaf", op: protocol.OpCall, path: "a/b/c/zz", wantKind: protocol.KindNotFound, wantPath: "a/b/c/zz"},
+		{name: "call of the empty path", op: protocol.OpCall, path: "", wantKind: protocol.KindBadRequest, wantPath: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := newFixture(t)
 
-			got := replyError(t, root.Handle(context.Background(), describeRequest(t, tt.path)))
+			got := replyError(t, root.Handle(context.Background(), pathRequest(t, tt.op, tt.path)))
 
 			if got.Kind != tt.wantKind || got.Path != tt.wantPath {
-				t.Errorf("error = %+v, want kind %s and path %s", got, tt.wantKind, tt.wantPath)
+				t.Errorf("error = %+v, want kind %s and path %q", got, tt.wantKind, tt.wantPath)
 			}
 		})
 	}
@@ -355,18 +361,16 @@ func TestRouterMountedUnderItselfGivesLoopWithoutRecursion(t *testing.T) {
 	}
 }
 
-func TestCallAndSearchAreNotSupportedYet(t *testing.T) {
+func TestSearchIsNotSupportedYet(t *testing.T) {
 	r := newFixture(t)
-	for _, op := range []string{protocol.OpCall, protocol.OpSearch} {
-		req, err := protocol.NewRequest(op, struct{}{})
-		if err != nil {
-			t.Fatal(err)
-		}
+	req, err := protocol.NewRequest(protocol.OpSearch, struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-		got := replyError(t, r.Handle(context.Background(), req))
+	got := replyError(t, r.Handle(context.Background(), req))
 
-		if got.Kind != protocol.KindBadRequest {
-			t.Errorf("%s error kind = %s, want bad_request", op, got.Kind)
-		}
+	if got.Kind != protocol.KindBadRequest {
+		t.Errorf("search error kind = %s, want bad_request", got.Kind)
 	}
 }

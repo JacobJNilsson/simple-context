@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/JacobJNilsson/simple-context/internal/protocol"
 )
@@ -44,7 +46,7 @@ func New(name string, mounts map[string]protocol.Handler, opts Options) (*Router
 	return &Router{name: name, instance: hex.EncodeToString(instance), mounts: mounts, opts: opts}, nil
 }
 
-// Handle checks req, refuses it when the router has forwarded it before, and routes it.
+// Handle checks req, refuses it when the router has forwarded it before, and routes it within req's timeout.
 func (r *Router) Handle(ctx context.Context, req protocol.Request) protocol.Reply {
 	if err := protocol.CheckRequest(req); err != nil {
 		return protocol.Failure(req, err)
@@ -52,10 +54,24 @@ func (r *Router) Handle(ctx context.Context, req protocol.Request) protocol.Repl
 	if slices.Contains(req.Trace, r.instance) {
 		return protocol.Failure(req, &protocol.Error{Kind: protocol.KindLoop, Message: "the request came back to library " + r.name})
 	}
-	if req.Op == protocol.OpDescribe {
+	ctx, cancel := context.WithTimeout(ctx, protocol.Timeout(req))
+	defer cancel()
+	switch req.Op {
+	case protocol.OpDescribe:
 		return r.describe(ctx, req)
+	case protocol.OpCall:
+		return r.call(ctx, req)
+	default:
+		return protocol.Failure(req, &protocol.Error{Kind: protocol.KindBadRequest, Message: fmt.Sprintf("op %q is not supported yet", req.Op)})
 	}
-	return protocol.Failure(req, &protocol.Error{Kind: protocol.KindBadRequest, Message: fmt.Sprintf("op %q is not supported yet", req.Op)})
+}
+
+// decodeParams stores req's params in p. Handle has run protocol.CheckRequest, which decoded the same params, so no error can occur.
+// CONTRACT: encoding/json.Unmarshal sets the type of p, because each op has its own params type.
+func decodeParams(req protocol.Request, p any) {
+	if len(req.Params) > 0 {
+		_ = json.Unmarshal(req.Params, p)
+	}
 }
 
 // mount returns the mount named by the first segment of path, or a not_found error when no mount has that name.
@@ -68,14 +84,24 @@ func (r *Router) mount(path protocol.Path) (protocol.Handler, *protocol.Error) {
 }
 
 // forward sends req's op with params to mount, with the router's instance appended to the trace.
+// The mount gets the time left before ctx's deadline minus protocol.ForwardingMargin, so its reply arrives before the router's own deadline.
 // CONTRACT: protocol.NewRequest sets the type of params, because each op has its own params type.
 func (r *Router) forward(ctx context.Context, req protocol.Request, mount protocol.Handler, params any) protocol.Reply {
+	// Handle sets a deadline on every ctx that reaches forward.
+	deadline, _ := ctx.Deadline()
+	remaining := time.Until(deadline) - protocol.ForwardingMargin
+	// A timeout_ms of 0 means the op's default, so the mount needs at least one whole millisecond.
+	if remaining < time.Millisecond {
+		return protocol.Failure(req, &protocol.Error{Kind: protocol.KindTimeout, Message: "less time is left than the forwarding margin of 200 ms"})
+	}
 	forwarded, err := protocol.NewRequest(req.Op, params)
 	if err != nil {
 		return protocol.Failure(req, &protocol.Error{Kind: protocol.KindInternal, Message: err.Error()})
 	}
 	forwarded.Trace = append(slices.Clone(req.Trace), r.instance)
-	forwarded.TimeoutMS = req.TimeoutMS
+	forwarded.TimeoutMS = remaining.Milliseconds()
+	ctx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
 	return mount.Handle(ctx, forwarded)
 }
 

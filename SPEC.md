@@ -239,7 +239,7 @@ Params:
 {"path": "team/foods/product", "args": {"barcode": "7310865004703"}}
 ```
 
-`args` is a JSON object, or missing for an empty object.
+`args` is a JSON object, or missing for an empty object. An empty `path` names no tool, so the call fails with `bad_request`.
 
 Result:
 

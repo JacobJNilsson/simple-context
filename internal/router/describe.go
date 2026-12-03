@@ -13,10 +13,7 @@ import (
 // describe answers a describe: the router itself for an empty path, and the checked reply of the mount for a longer one.
 func (r *Router) describe(ctx context.Context, req protocol.Request) protocol.Reply {
 	var p protocol.DescribeParams
-	if len(req.Params) > 0 {
-		// CheckRequest has decoded and checked the same params, so neither this call nor ParsePath fails.
-		_ = json.Unmarshal(req.Params, &p)
-	}
+	decodeParams(req, &p)
 	path, _ := protocol.ParsePath(p.Path)
 	if len(path) == 0 {
 		return protocol.Success(req, r.self())
