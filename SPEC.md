@@ -342,3 +342,16 @@ A reference resolves to a value under these rules:
 - The value of a file is its content without leading and trailing white space. An empty value fails.
 
 Redaction replaces each secret value in a text with `<redacted>`. It replaces the raw value and the forms that the value takes inside a JSON string, with and without the escapes of `<`, `>` and `&`. A longer value is replaced before a shorter one, so a value that holds another value is replaced whole.
+
+## Config
+
+[docs/configuration.md](docs/configuration.md) shows the home and its layers with an example.
+
+### Files and layers
+
+- The home folder is `$SCTX_HOME`, or `~/.sctx` when it is unset. The global flag `--home <dir>` overrides both. One home is one library, so a second library on one machine uses a second home.
+- sctx reads `<home>/config.d/*.toml` in name order, then `<home>/config.toml`. A later file wins key by key at every depth. A list replaces the earlier list as a whole.
+- sctx skips files in `config.d/` that do not end in `.toml`. A file that does not parse is an error that names it. An unknown key is an error that names the key and the file.
+- A missing home or missing files give the defaults: `name = "local"`, no listeners and no mounts.
+- sctx writes no file in the home. The only file it creates is the Unix socket of `sctx serve`.
+- The library's `name` is a segment, and `local` by default. Config load refuses any other `name` with an error that names the key and the last file that set it.
