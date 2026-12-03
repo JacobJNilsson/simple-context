@@ -430,6 +430,8 @@ A reference resolves to a value under these rules:
 
 Redaction replaces each secret value in a text with `<redacted>`. It replaces the raw value and the forms that the value takes inside a JSON string, with and without the escapes of `<`, `>` and `&`. A longer value is replaced before a shorter one, so a value that holds another value is replaced whole.
 
+The router redacts each reply before it returns it. It redacts every secret value that its library holds, so a mount that echoes a secret cannot reveal it. The values are the `env` secrets of its stdio mounts. The router redacts the result and the error's message and path. A result that is no longer valid JSON after the redaction becomes kind `internal`. This happens when a secret value matches a JSON number or literal.
+
 ## Config
 
 [docs/configuration.md](docs/configuration.md) shows each key with an example.
@@ -484,3 +486,15 @@ The check that a non-loopback `http` listener has `client_tokens` belongs to `sc
 - A key prints only when a file sets it. `name` always prints. `enabled` prints only as `enabled = false`.
 - Mounts print in name order. Each `env` entry prints as `env.<NAME>`, in name order.
 - Paths print with a leading `~` expanded. `timeout` prints as a Go duration, such as `30s`.
+
+## Library
+
+sctx opens the library that the config of its home describes. The library is a router with the config's `name` and `description`, and one child for each enabled mount.
+
+- A mount with `enabled = false` is left out.
+- A stdio mount runs its `command`. Its working folder is its `dir`, or the folder of the config file that set its `command`. Its child gets each `env` entry with the resolved value of its secret reference.
+- A mount with a `url` is not supported yet. Opening a config that has one fails and names the mount.
+- An `env` secret that does not resolve makes the open fail. The error names the key, such as `mounts.foods.env.OFF_KEY`.
+- Opening starts no child. A stdio mount starts at its first request, as the stdio client rules state.
+- A mount's `timeout` caps the `timeout_ms` of each request that the mount gets. A request with a longer or a default timeout gets the mount's `timeout`.
+- Closing the library closes each stdio client, so each child stops.
